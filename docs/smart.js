@@ -127,6 +127,7 @@ function migrateCoachLibrary() {
 }
 
 function ladderOf(exId) {
+  if (typeof VARIANT_BASE !== "undefined" && VARIANT_BASE[exId]) exId = VARIANT_BASE[exId];
   for (const k in LADDERS) { const i = LADDERS[k].indexOf(exId); if (i >= 0) return { key: k, list: LADDERS[k], idx: i }; }
   return null;
 }
@@ -306,10 +307,10 @@ function paxStatus(p) {
 function nextAction(p, st) {
   const pend = (p.proposals || []).filter(x => x.status === "pending").length;
   if (!p.programSentAt) return "Envoie-lui son premier programme.";
-  if (p.draft) return p.draft.kind === "suite" ? "Le programme suivant est prêt : vérifie-le, valide-le puis envoie-le." : "Un programme d'après son test est prêt : vérifie-le, valide-le puis envoie-le.";
+  if (p.draft) return p.draft.kind === "cycle" ? "Le cycle suivant est prêt : vérifie-le, valide-le puis envoie-le." : p.draft.kind === "suite" ? "Le programme suivant est prêt : vérifie-le, valide-le puis envoie-le." : "Un programme d'après son test est prêt : vérifie-le, valide-le puis envoie-le.";
   if (p.programDirty) return "Ton programme modifié n'est pas encore envoyé : envoie-le.";
   if (pend) return pend + " progression" + (pend > 1 ? "s" : "") + " à valider, puis renvoie le programme.";
-  if (st.cycleOver) return "Cycle terminé : envoie-lui le test de départ pour mesurer ses progrès.";
+  if (st.cycleOver) return "Cycle terminé : appuie sur « Créer le cycle suivant » et envoie-lui le test de départ.";
   if (st.daysSinceLast !== null && st.daysSinceLast > 5) return "Relance-le : " + st.daysSinceLast + " jours sans séance.";
   if (!st.last) return "Rien à envoyer : il a son programme, attends son premier rapport.";
   return "Rien à envoyer : il a ses séances jusqu'au " + frDate(st.end) + ". Attends son prochain rapport.";

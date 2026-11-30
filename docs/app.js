@@ -311,7 +311,7 @@ function importTestRequest(o) {
 function importProgram(o) {
   if (S.role === "coach") { toast("Ce fichier est un programme pour un pax. Ouvre-le sur son téléphone."); return; }
   const prog = {
-    issuedAt: str(o.issuedAt, 40), message: str(o.message, 1000), cycleWeeks: Math.max(1, Math.min(52, num(o.cycleWeeks) || 4)),
+    issuedAt: str(o.issuedAt, 40), message: str(o.message, 1000), deload: !!o.deload, cycleWeeks: Math.max(1, Math.min(52, num(o.cycleWeeks) || 4)),
     warmup: arr(o.warmup, 30).map(x => str(x, 160)), sessions: arr(o.sessions, 40).map(cleanSessionTpl),
     exercises: arr(o.exercises, 300).map(cleanExercise)
   };
@@ -354,7 +354,7 @@ function importReport(o) {
   computeProposals(p);
   const lt = p.tests.filter(t => !t.blocked).sort((a, b) => (a.date < b.date ? -1 : 1)).pop();
   if (lt && p.draftFromTestId !== lt.id) { p.draft = buildProgramFromTest(lt, p.name); p.draftFromTestId = lt.id; }
-  else if (!p.draft || p.draft.kind === "suite") { p.draft = buildNextProgram(p); }
+  else if (!p.draft || p.draft.kind === "suite") { p.draft = paxStatus(p).cycleOver ? buildNextCycle(p) : buildNextProgram(p); }
   save(); toast((forced ? "Test ajouté à " : "Rapport de ") + p.name + (forced ? "." : " importé."));
   stack = []; go("coachHome"); go("coachPax", { id: p.id });
 }
@@ -729,6 +729,7 @@ VIEWS.paxHome = function () {
     const ds = last ? daysSince(last.date) : null;
     kids.push(h("section", { class: "next" }, [
       h("p", { class: "next-k", text: "Prochaine séance" }),
+      isDeloadWeek() ? h("p", { class: "warn", text: "Semaine allégée : une série de moins sur chaque exercice. Garde de la marge, effort 6 maximum." }) : null,
       h("p", { class: "next-n", text: "Séance " + P.nextNum }),
       ds !== null && ds <= 1 ? h("p", { class: "warn", text: "Prends au moins un jour de repos entre deux séances." }) : null,
       h("div", { class: "lieux" }, opts.map(s => h("button", { class: "btn lieu", onclick: () => startSession(s) }, [
@@ -768,15 +769,22 @@ VIEWS.paxHome = function () {
 
 /* ----- Pax : séance ----- */
 
+function isDeloadWeek() {
+  const pr = S.pax && S.pax.program;
+  if (!pr || !pr.deload || !pr.issuedAt) return false;
+  const d = daysSince(pr.issuedAt), w = pr.cycleWeeks || 4;
+  return d !== null && d >= (w - 1) * 7 && d < w * 7;
+}
 function startSession(tpl) {
-  const exs = paxEx();
+  const exs = paxEx(), light = isDeloadWeek();
   S.pax.current = {
     id: uid(), num: tpl.num, lieu: tpl.lieu, title: tpl.title, startedAt: new Date().toISOString(), step: -1, feeling: null, comment: "", pains: [], lastDoneAt: null,
     warmup: S.pax.program.warmup.map(w => ({ label: w, done: false })),
     items: tpl.items.filter(i => exs[i.exId]).map(i => {
       const ex = exs[i.exId], sides = ex.side ? ["G", "D"] : [null], sets = [];
-      for (let n = 1; n <= i.sets; n++) sides.forEach(sd => sets.push({ n: n, side: sd, value: i.target, effort: null, clean: true, done: false }));
-      return { exId: i.exId, name: ex.name, unit: ex.unit, sidesUsed: !!ex.side, target: i.target, plannedSets: i.sets, note: i.note, sets: sets };
+      const nSets = light ? Math.max(1, i.sets - 1) : i.sets;
+      for (let n = 1; n <= nSets; n++) sides.forEach(sd => sets.push({ n: n, side: sd, value: i.target, effort: null, clean: true, done: false }));
+      return { exId: i.exId, name: ex.name, unit: ex.unit, sidesUsed: !!ex.side, target: i.target, plannedSets: nSets, note: light ? ("Semaine allégée : une série de moins, effort 6 maximum" + (i.note ? ". " + i.note : "")) : i.note, sets: sets };
     })
   };
   save(); go("session");
@@ -1211,15 +1219,15 @@ VIEWS.draft = function (params) {
       return h("li", { text: e.name + " : " + fmtTarget(i, e) + (i.note ? ". " + i.note : "") });
     }))
   ]));
-  const suite = D.kind === "suite";
-  return screen(suite ? "Programme suivant" : "Programme proposé", "Pour " + p.name + (suite ? ", d'après ses derniers rapports" : ", d'après son test"), [
+  const suite = D.kind === "suite" || D.kind === "cycle";
+  return screen(D.kind === "cycle" ? "Cycle suivant" : suite ? "Programme suivant" : "Programme proposé", "Pour " + p.name + (D.kind === "cycle" ? ", d'après tout son historique" : suite ? ", d'après ses derniers rapports" : ", d'après son test"), [
     h("h2", { text: "Pourquoi ces choix" }),
     h("ul", { class: "list" }, D.reasons.map(r => h("li", { text: r }))),
     suite ? h("h2", { text: "Ce qui change" }) : null,
     suite ? h("ul", { class: "list" }, D.changes.map(c => h("li", null, [h("strong", { text: "Séance " + c.num + " " + c.lieu + " : " }), c.text + ". ", h("span", { class: "hint", text: c.reason })]))) : null,
     h("p", { class: "hint", text: "Après validation, tu peux encore tout modifier avant d'envoyer." })
   ].concat(groups), { foot: [
-    h("button", { class: "btn ghost", text: "Ignorer", onclick: () => confirmSheet("Ignorer cette proposition ?", "Le programme actuel reste tel quel.", "Ignorer", () => { if (p.draft.kind === "suite") p.suiteIgnoredAt = new Date().toISOString(); p.draft = null; save(); back(); }) }),
+    h("button", { class: "btn ghost", text: "Ignorer", onclick: () => confirmSheet("Ignorer cette proposition ?", "Le programme actuel reste tel quel.", "Ignorer", () => { if (p.draft.kind) p.suiteIgnoredAt = new Date().toISOString(); p.draft = null; save(); back(); }) }),
     h("button", { class: "btn primary", text: "Valider", onclick: () => {
       p.program = JSON.parse(JSON.stringify(D.program)); p.draft = null; p.programDirty = true;
       if (suite) { (D.keys || []).forEach(k => { const pr = p.proposals.find(x => x.key === k); if (pr) pr.status = "accepted"; p.decided.push(k); }); }
@@ -1232,7 +1240,7 @@ function sendProgram(p) {
   const exs = coachEx(), used = {};
   p.program.sessions.forEach(s => s.items.forEach(i => { if (exs[i.exId]) used[i.exId] = exs[i.exId]; }));
   const file = { type: "nafuu-programme", v: 1, issuedAt: new Date().toISOString(), message: (p.messageDraft || "").slice(0, 1000), coach: { name: S.coach.name, phone: S.coach.phone },
-    pax: { id: p.id, name: p.name }, cycleWeeks: p.program.cycleWeeks, warmup: p.program.warmup, sessions: p.program.sessions, exercises: Object.values(used) };
+    pax: { id: p.id, name: p.name }, cycleWeeks: p.program.cycleWeeks, warmup: p.program.warmup, sessions: p.program.sessions, exercises: Object.values(used), deload: !!p.program.deload };
   p.programSentAt = file.issuedAt; p.programDirty = false; save();
   sendLink(file, (p.messageDraft ? p.messageDraft.slice(0, 300) + "\n\n" : "") + "Ton programme est prêt. Appuie sur le lien pour l'ouvrir dans Nafuu Health :", p.phone,
     "programme-" + p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".json");
@@ -1270,7 +1278,7 @@ VIEWS.coachPax = function (params) {
       ])
     ]),
     p.draft ? h("section", null, [
-      h("h2", { text: p.draft.kind === "suite" ? "Programme suivant proposé" : "Programme proposé d'après le test" }),
+      h("h2", { text: p.draft.kind === "cycle" ? "Cycle suivant proposé" : p.draft.kind === "suite" ? "Programme suivant proposé" : "Programme proposé d'après le test" }),
       h("p", { class: "hint", text: "Préparé automatiquement le " + frDate(p.draft.createdAt) + ". Rien n'est envoyé sans toi." }),
       h("div", { class: "row" }, [h("button", { class: "btn primary", text: "Voir et valider", onclick: () => go("draft", { id: p.id }) })])
     ]) : null,
@@ -1280,6 +1288,7 @@ VIEWS.coachPax = function (params) {
       field("Message joint au programme", area(p.messageDraft || "", v => { p.messageDraft = v.slice(0, 1000); save(); }, 3), "Il s'affiche sur l'accueil de ton pax quand il ouvre le programme."),
       h("div", { class: "row" }, [
         h("button", { class: "btn ghost", text: "Modifier", onclick: () => go("programEdit", { id: p.id }) }),
+        h("button", { class: "btn ghost", text: "Créer le cycle suivant", onclick: () => { p.draft = buildNextCycle(p); save(); go("draft", { id: p.id }); } }),
         h("button", { class: "btn primary", text: "Envoyer le programme", onclick: () => sendProgram(p) })
       ])
     ]),
@@ -1397,6 +1406,11 @@ VIEWS.programEdit = function (params) {
           h("button", { class: "btn ghost", "aria-label": "Monter", text: "Monter", disabled: i === 0, onclick: () => { s.items.splice(i - 1, 0, s.items.splice(i, 1)[0]); dirty(); render(); } }),
           h("button", { class: "btn ghost", "aria-label": "Descendre", text: "Descendre", disabled: i === s.items.length - 1, onclick: () => { s.items.splice(i + 1, 0, s.items.splice(i, 1)[0]); dirty(); render(); } }),
           h("button", { class: "btn ghost danger", text: "Retirer", onclick: () => { s.items.splice(i, 1); dirty(); render(); } })
+        ]),
+        h("div", { class: "row small" }, [
+          h("button", { class: "btn ghost", text: "Plus facile", onclick: () => { const e = ladderStep(it.exId, -1, s.lieu, exMapAll()); if (!e) return toast("Pas de version plus facile."); it.exId = e.id; if (e.unit !== ex.unit) it.target = e.unit === "s" ? 20 : 8; dirty(); render(); } }),
+          h("button", { class: "btn ghost", text: "Varier", onclick: () => { const e = nextVariant(it.exId, s.lieu, exMapAll(), new Set(s.items.map(x => x.exId))); if (!e) return toast("Pas d'autre variante de même niveau pour ce lieu."); it.exId = e.id; dirty(); render(); } }),
+          h("button", { class: "btn ghost", text: "Plus dur", onclick: () => { const e = ladderStep(it.exId, 1, s.lieu, exMapAll()); if (!e) return toast("Pas de version plus dure."); it.exId = e.id; it.target = e.unit === "s" ? 20 : e.unit === "m" ? it.target : 6; dirty(); render(); } })
         ])
       ]);
     })),

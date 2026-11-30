@@ -2,7 +2,7 @@
 /* Codage compact des liens : l'app connaît déjà les exercices, le lien ne transporte que leurs numéros.
    CODEC_IDS ne doit JAMAIS être réordonné : on ajoute seulement à la fin. */
 
-const CODEC_IDS = ["pike","pompes","tirage-sol","ytw","dips-chaise","swimmers","open-book","saut-vertical","saut-longueur","squat-lent","bulgare","pont-1j","charniere-1j","pointes-1j","mini-squat-yf","enroulement","dead-bug","releves-sol","planche-lat-dyn","ext-dorsales","mountain","course-200","tractions","tractions-neg","pike-banc","dips-barres","rowing-inv","tractions-omo","box-jump","curl-ischios","ext-lombaires","releves-susp","hollow","suspension","pompes-inclinees","pompes-pieds-sur","pompes-archer","pike-chaise","poirier-negatif","pompes-poirier","dips-chaise-tendues","dips-barres-tendues","rowing-table","rowing-inv-genoux","rowing-inv-pieds","rowing-archer","tractions-archer","squat-pause","bulgare-4t","assis-debout-1j","pistol","pont-2j","pont-1j-sureleve","hip-thrust-1j","nordic","pointes-2j","pointes-1j-marche","enroulement-bras","releves-tendus","releves-susp-tendus","orteils-barre","planche-lat-genoux","planche-lat","superman-tenu","ext-dorsales-y","anges-mur","genou-mur","fente-psoas","squat-bras-assiste","equilibre-yf","suspension-active","course-300","course-400"];
+const CODEC_IDS = ["pike","pompes","tirage-sol","ytw","dips-chaise","swimmers","open-book","saut-vertical","saut-longueur","squat-lent","bulgare","pont-1j","charniere-1j","pointes-1j","mini-squat-yf","enroulement","dead-bug","releves-sol","planche-lat-dyn","ext-dorsales","mountain","course-200","tractions","tractions-neg","pike-banc","dips-barres","rowing-inv","tractions-omo","box-jump","curl-ischios","ext-lombaires","releves-susp","hollow","suspension","pompes-inclinees","pompes-pieds-sur","pompes-archer","pike-chaise","poirier-negatif","pompes-poirier","dips-chaise-tendues","dips-barres-tendues","rowing-table","rowing-inv-genoux","rowing-inv-pieds","rowing-archer","tractions-archer","squat-pause","bulgare-4t","assis-debout-1j","pistol","pont-2j","pont-1j-sureleve","hip-thrust-1j","nordic","pointes-2j","pointes-1j-marche","enroulement-bras","releves-tendus","releves-susp-tendus","orteils-barre","planche-lat-genoux","planche-lat","superman-tenu","ext-dorsales-y","anges-mur","genou-mur","fente-psoas","squat-bras-assiste","equilibre-yf","suspension-active","course-300","course-400","pompes-tempo","pompes-pause","pompes-larges","pompes-diamant","pompes-pseudo-planche","pompes-claquees","pike-tempo","pike-chaise-pause","poirier-tenu","dips-chaise-tempo","dips-barres-tempo","rowing-table-pause","rowing-inv-supination","rowing-inv-pause","tractions-isometriques","tractions-supination","tractions-pause","squat-sumo-lent","squat-tempo","fentes-arriere","step-up","fente-pause","skater-squat","squat-saute","pont-1j-pause","pont-marche-talons","bird-dog","crunch-inverse","hollow-rocks","planche-avant","copenhague-genou","bear-crawl","burpees"];
 const EX_FIELDS = ["id", "name", "unit", "side", "lieu", "muscles", "cues", "errors", "harder", "easier", "plafond"];
 
 function seedById() { const m = {}; allSeedExercises().forEach(e => { m[e.id] = e; }); return m; }
@@ -23,7 +23,7 @@ function packProgram(f) {
   const warm = JSON.stringify(f.warmup) === JSON.stringify(SEED_WARMUP) ? 0 : f.warmup;
   const sessions = f.sessions.map(s => [s.num, s.lieu === "salle" ? 1 : 0, s.title === defaultTitle(s.num, s.lieu) ? 0 : s.title,
     s.items.map(i => i.note ? [code(i.exId), i.sets, i.target, i.note] : [code(i.exId), i.sets, i.target])]);
-  return ["p", 1, f.coach.name, f.coach.phone, f.pax.id, f.pax.name, f.cycleWeeks, toMin(f.issuedAt), warm, sessions, customs, f.message || 0];
+  return ["p", 1, f.coach.name, f.coach.phone, f.pax.id, f.pax.name, f.cycleWeeks, toMin(f.issuedAt), warm, sessions, customs, f.message || 0, f.deload ? 1 : 0];
 }
 function unpackProgram(a) {
   const seed = seedById(), customs = (a[10] || []).map(c => { const o = {}; EX_FIELDS.forEach((k, j) => { o[k] = c[j]; }); return o; });
@@ -32,7 +32,7 @@ function unpackProgram(a) {
   const sessions = (a[9] || []).map(s => ({ num: s[0], lieu: s[1] ? "salle" : "maison", title: s[2] || defaultTitle(s[0], s[1] ? "salle" : "maison"),
     items: (s[3] || []).map(i => ({ exId: exOf(i[0]), sets: i[1], target: i[2], note: i[3] || "" })).filter(i => i.exId) }));
   return { type: "nafuu-programme", v: 1, coach: { name: a[2], phone: a[3] }, pax: { id: a[4], name: a[5] }, cycleWeeks: a[6], issuedAt: fromMin(a[7]),
-    warmup: a[8] || SEED_WARMUP, sessions: sessions, exercises: Object.values(used), message: a[11] || "" };
+    warmup: a[8] || SEED_WARMUP, sessions: sessions, exercises: Object.values(used), message: a[11] || "", deload: !!a[12] };
 }
 
 /* ----- Demande de test ----- */
