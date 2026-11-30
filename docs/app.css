@@ -167,3 +167,8 @@ textarea { resize: vertical; }
 @media (prefers-reduced-motion: no-preference) {
   .stroke.on { transition: background-color 0.25s ease; }
 }
+
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.35rem 0.9rem; margin: 0; }
+.kv dt { color: var(--muted); font-size: 0.88rem; }
+.kv dd { margin: 0; font-weight: 700; font-size: 0.92rem; }
+.todo-line { border-left: 4px solid var(--accent); padding: 0.3rem 0 0.3rem 0.7rem; font-weight: 700; }
