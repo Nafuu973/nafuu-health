@@ -282,3 +282,100 @@ function exMapAll() {
 function painsOnExercise(p, exName, sinceIso) {
   return (p.pains || []).filter(x => x.context && x.context.indexOf(exName) >= 0 && (!sinceIso || x.date >= sinceIso));
 }
+
+/* ---------- Où en est le pax ---------- */
+
+function paxStatus(p) {
+  const prog = p.program || { cycleWeeks: 4, sessions: [] };
+  const nums = Array.from(new Set(prog.sessions.map(s => s.num))).sort((a, b) => a - b);
+  const perWeek = nums.length || 3, weeks = prog.cycleWeeks || 4;
+  const start = p.programSentAt || null;
+  const done = p.sessions.filter(s => !start || s.date >= start).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const last = done.length ? done[done.length - 1] : (p.sessions.length ? p.sessions.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).pop() : null);
+  const days = start ? Math.max(0, daysSince(start)) : null;
+  const week = days === null ? null : Math.min(weeks, Math.floor(days / 7) + 1);
+  const planned = perWeek * weeks;
+  const next = last ? nums[(nums.indexOf(last.num) + 1) % nums.length] : nums[0];
+  const end = start ? new Date(new Date(start).getTime() + weeks * 7 * 86400000).toISOString() : null;
+  const cycleOver = start && days >= weeks * 7;
+  const last14 = p.sessions.filter(s => daysSince(s.date) !== null && daysSince(s.date) <= 14).length;
+  const expected14 = Math.min(perWeek * 2, start ? Math.ceil(Math.min(days, 14) / 7 * perWeek) : perWeek * 2);
+  return { week: week, weeks: weeks, done: done.length, planned: planned, next: next, last: last, end: end, cycleOver: !!cycleOver,
+    last14: last14, expected14: expected14, daysSinceLast: last ? daysSince(last.date) : null };
+}
+function nextAction(p, st) {
+  const pend = (p.proposals || []).filter(x => x.status === "pending").length;
+  if (!p.programSentAt) return "Envoie-lui son premier programme.";
+  if (p.draft) return p.draft.kind === "suite" ? "Le programme suivant est prêt : vérifie-le, valide-le puis envoie-le." : "Un programme d'après son test est prêt : vérifie-le, valide-le puis envoie-le.";
+  if (p.programDirty) return "Ton programme modifié n'est pas encore envoyé : envoie-le.";
+  if (pend) return pend + " progression" + (pend > 1 ? "s" : "") + " à valider, puis renvoie le programme.";
+  if (st.cycleOver) return "Cycle terminé : envoie-lui le test de départ pour mesurer ses progrès.";
+  if (st.daysSinceLast !== null && st.daysSinceLast > 5) return "Relance-le : " + st.daysSinceLast + " jours sans séance.";
+  if (!st.last) return "Rien à envoyer : il a son programme, attends son premier rapport.";
+  return "Rien à envoyer : il a ses séances jusqu'au " + frDate(st.end) + ". Attends son prochain rapport.";
+}
+
+/* ---------- Programme suivant, préparé après chaque rapport ---------- */
+
+function buildNextProgram(p) {
+  const pend = (p.proposals || []).filter(x => x.status === "pending");
+  if (!pend.length) return null;
+  const st = paxStatus(p), lib = exMapAll();
+  const why = [], changes = [], keys = [];
+  const lowAdherence = st.expected14 >= 3 && st.last14 < st.expected14 / 2;
+  if (lowAdherence) why.push("Régularité faible : " + st.last14 + " séance" + (st.last14 > 1 ? "s" : "") + " sur les 14 derniers jours au lieu de " + st.expected14 + ". On garde les mêmes charges, seules les adaptations pour douleur ou difficulté sont appliquées.");
+  const prog = JSON.parse(JSON.stringify(p.program));
+  pend.forEach(pr => {
+    const up = pr.kind === "harder" || (pr.kind === "target" && (pr.to.target > pr.from.target || pr.to.sets > pr.from.sets));
+    if (lowAdherence && up) return;
+    const s = prog.sessions.find(x => x.num === pr.num && x.lieu === pr.lieu);
+    const it = s && s.items[pr.idx];
+    if (!it || it.exId !== pr.exId) return;
+    const before = (lib[it.exId] ? lib[it.exId].name : it.exId) + " " + it.sets + " × " + it.target;
+    let reason = pr.reason;
+    if ((pr.kind === "harder" || pr.kind === "easier") && pr.newExId && lib[pr.newExId]) {
+      const dup = s.items.some((o, j) => j !== pr.idx && o.exId === pr.newExId);
+      if (dup && pr.kind === "harder") return;
+      if (dup) { it.sets = Math.max(1, it.sets - 1); it.note = "Une série de moins"; reason = pr.reason.replace("Version plus facile", "La version plus facile est déjà dans la séance : une série de moins"); }
+      else { it.exId = pr.newExId; it.sets = pr.to.sets; it.target = pr.to.target; }
+    } else if (pr.kind === "harder" || pr.kind === "easier") return;
+    else { it.sets = pr.to.sets; it.target = pr.to.target; }
+    changes.push({ lieu: pr.lieu, num: pr.num, text: before + " devient " + (lib[it.exId] ? lib[it.exId].name : it.exId) + " " + it.sets + " × " + it.target, reason: reason });
+    keys.push(pr.key);
+  });
+  // Douleurs répétées sur une même zone
+  const zones = {};
+  (p.pains || []).filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 21).forEach(x => { zones[x.zone] = (zones[x.zone] || 0) + 1; });
+  Object.keys(zones).filter(z => zones[z] >= 2).forEach(z => why.push("Douleur signalée " + zones[z] + " fois en 3 semaines : " + z.toLowerCase() + ". Parle-lui-en avant d'envoyer."));
+  // Ressenti général
+  const fe = p.sessions.slice(-4).map(s => s.feeling).filter(x => x !== null && x !== undefined);
+  if (fe.length >= 3) {
+    const avg = Math.round(fe.reduce((a, b) => a + b, 0) / fe.length * 10) / 10;
+    if (avg >= 8) why.push("Ressenti moyen de " + avg + "/10 sur ses dernières séances : séances très dures, pas d'augmentation supplémentaire.");
+    else if (avg <= 4) why.push("Ressenti moyen de " + avg + "/10 : il a de la marge, les progressions sont justifiées.");
+  }
+  if (st.cycleOver) why.push("Son cycle de " + st.weeks + " semaines est terminé : pense aussi à lui envoyer le test de départ.");
+  if (!changes.length) return null;
+  why.unshift(changes.length + " changement" + (changes.length > 1 ? "s" : "") + " d'après ses " + p.sessions.length + " séance" + (p.sessions.length > 1 ? "s" : "") + " reçue" + (p.sessions.length > 1 ? "s" : "") + ".");
+  return { kind: "suite", program: prog, reasons: why, changes: changes, keys: keys, createdAt: new Date().toISOString(), forName: p.name };
+}
+
+/* ---------- Progression par exercice ---------- */
+
+function progressionSummary(p) {
+  const byEx = {};
+  p.sessions.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).forEach(s => s.items.forEach(i => {
+    const done = i.sets.filter(x => x.done);
+    if (!done.length) return;
+    const avg = done.reduce((a, x) => a + x.value, 0) / done.length;
+    const eff = done.map(x => x.effort).filter(e => e !== null && e !== undefined);
+    (byEx[i.exId] = byEx[i.exId] || { name: i.name, unit: i.unit, pts: [] }).pts.push({ date: s.date, avg: Math.round(avg * 10) / 10, eff: eff.length ? Math.max.apply(null, eff) : null });
+  }));
+  return Object.keys(byEx).map(k => {
+    const e = byEx[k], a = e.pts[0], z = e.pts[e.pts.length - 1];
+    const u = e.unit === "s" ? " s" : e.unit === "m" ? " m" : "";
+    let trend = "stable";
+    if (e.pts.length > 1) trend = z.avg > a.avg ? "en hausse" : z.avg < a.avg ? "en baisse" : (z.eff !== null && a.eff !== null && z.eff < a.eff ? "plus facile" : "stable");
+    return { name: e.name, n: e.pts.length, text: (e.pts.length > 1 ? a.avg + u + " → " + z.avg + u : z.avg + u) + " par série" + (z.eff !== null ? ", effort " + z.eff : "") + " (" + e.pts.length + " séance" + (e.pts.length > 1 ? "s" : "") + ", " + trend + ")" };
+  }).sort((x, y) => y.n - x.n);
+}
