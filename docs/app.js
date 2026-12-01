@@ -1215,7 +1215,7 @@ VIEWS.coachHome = function () {
     sorted.length ? h("nav", { class: "menu" }, sorted.map(p => {
       const al = paxAlerts(p);
       const st = paxStatus(p);
-      const line = (p.programSentAt ? "Semaine " + st.week + "/" + st.weeks + ", " : "") + st.done + "/" + st.planned + " séances. " + nextAction(p, st);
+      const line = (p.programSentAt ? "Semaine " + st.week + "/" + st.weeks + ", " + st.done + "/" + st.planned + " séances. " : "") + nextAction(p, st);
       return navRow(p.name, line, () => go("coachPax", { id: p.id }), p.unseen ? "Nouveau" : (al.length ? String(al.length) : null));
     })) : h("p", { text: "Aucun pax pour l'instant. Ajoute ton premier pax, puis envoie-lui son programme." }),
     h("nav", { class: "menu" }, [
@@ -1308,7 +1308,7 @@ function statusSection(p) {
   const st = paxStatus(p);
   const rows = [];
   if (p.programSentAt) rows.push(["Cycle", "Semaine " + st.week + " sur " + st.weeks + (st.end ? ", jusqu'au " + frDate(st.end) : "")]);
-  rows.push(["Séances faites", st.done + " sur " + st.planned + " prévues dans ce cycle"]);
+  if (p.programSentAt || st.done) rows.push(["Séances faites", st.done + " sur " + st.planned + " prévues dans ce cycle"]);
   if (st.last) rows.push(["Dernière séance", "Séance " + st.last.num + " " + st.last.lieu + ", le " + frDate(st.last.date) + (st.last.feeling !== null ? ", ressenti " + st.last.feeling + "/10" : "")]);
   if (p.programSentAt) rows.push(["Prochaine séance", "Séance " + st.next + " (maison ou salle)"]);
   rows.push(["Régularité", st.last14 + " séance" + (st.last14 > 1 ? "s" : "") + " sur les 14 derniers jours"]);
