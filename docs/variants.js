@@ -181,7 +181,7 @@ function buildNextCycle(p) {
       const plateau = hist.length >= 3 && last.avg <= hist[hist.length - 3].avg;
       if (strong && !lowAdh && (ex.unit === "reps" ? got >= 10 : ex.unit === "s" && got >= 40)) {
         const e = ladderStep(it.exId, 1, s.lieu, lib);
-        if (e && !taken.has(e.id)) { swap(it, e, startTarget(e, it.target)); return push("Séries propres à " + got + (got > it.target ? " (prévu " + it.target + ")" : "") + ", effort " + last.maxEff + " : niveau suivant."); }
+        if (e && !taken.has(e.id)) { const was = it.target; swap(it, e, startTarget(e, it.target)); return push("Séries propres à " + got + (got > was ? " (prévu " + was + ")" : "") + ", effort " + last.maxEff + " : niveau suivant."); }
       }
       if (tooHard && prev && prev.maxEff !== null && prev.maxEff >= 9) {
         const e = ladderStep(it.exId, -1, s.lieu, lib);
@@ -196,8 +196,8 @@ function buildNextCycle(p) {
       }
       if (strong && !lowAdh && ex.unit === "reps") {
         const cap = typeof POWER !== "undefined" && POWER.has(it.exId) ? 6 : 12;
-        const was = it.target;
-        if (was < cap) { it.target = Math.min(cap, got + 1); return push(got > was ? "Il en a fait " + got + " au lieu de " + was + ", effort " + last.maxEff + " : on part du réel." : "Séries propres, effort " + last.maxEff + " : une répétition de plus."); }
+        const was2 = it.target;
+        if (was2 < cap) { it.target = Math.min(cap, got + 1); return push(got > was2 ? "Il en a fait " + got + " au lieu de " + was2 + ", effort " + last.maxEff + " : on part du réel." : "Séries propres, effort " + last.maxEff + " : une répétition de plus."); }
       }
     });
   });
