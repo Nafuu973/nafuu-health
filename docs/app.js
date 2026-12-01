@@ -1630,6 +1630,8 @@ if (!NB && "serviceWorker" in navigator && (location.protocol === "https:" || lo
 }
 if (!NB && navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(() => {}); }
 if (migrateCoachLibrary()) save();
+// Nouvelle règle de progression : on relit une fois les séances déjà reçues.
+if (S.role === "coach" && S.coach && S.coach.engine !== 2) { S.coach.pax.forEach(p => { try { computeProposals(p); } catch (e) { /* pax ignoré */ } }); S.coach.engine = 2; save(); }
 readInvite();
 home();
 async function readDataLink() {
