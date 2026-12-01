@@ -1188,6 +1188,53 @@ VIEWS.coachAddPax = function () {
   } })] });
 };
 
+const JOURS = ["L", "M", "M", "J", "V", "S", "D"];
+function dayKey(d) { const x = new Date(d); return x.getFullYear() + "-" + x.getMonth() + "-" + x.getDate(); }
+function paxCalendar(p, st) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const monday = new Date(today); monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  const first = new Date(monday); first.setDate(monday.getDate() - 28);
+  const byDay = {}, painDay = {};
+  p.sessions.forEach(s => { (byDay[dayKey(s.date)] = byDay[dayKey(s.date)] || []).push(s); });
+  (p.pains || []).forEach(x => { painDay[dayKey(x.date)] = true; });
+  const cs = p.cycleStartAt || p.programSentAt, csKey = cs ? dayKey(cs) : null, endKey = st.end ? dayKey(st.end) : null;
+  const cells = JOURS.map(j => h("span", { class: "cal-h", text: j }));
+  for (let i = 0; i < 35; i++) {
+    const d = new Date(first); d.setDate(first.getDate() + i);
+    const k = dayKey(d), ss = byDay[k] || [];
+    let cls = "cal-d";
+    if (d > today) cls += " fut";
+    if (k === dayKey(today)) cls += " today";
+    if (ss.length) cls += " done";
+    if (k === csKey) cls += " start";
+    if (k === endKey) cls += " end";
+    const title = d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) + (ss.length ? " : séance " + ss.map(s => s.num + " " + s.lieu + (s.feeling !== null ? ", ressenti " + s.feeling + "/10" : "")).join(" et ") : "") + (painDay[k] ? ", douleur signalée" : "") + (k === csKey ? ", début du cycle" : "") + (k === endKey ? ", fin du cycle" : "");
+    cells.push(h("span", { class: cls, title: title, "aria-label": title }, [
+      h("span", { class: "cal-n", text: String(d.getDate()) }),
+      ss.length ? h("span", { class: "cal-s", text: ss.map(s => s.num).join("+") }) : null,
+      painDay[k] ? h("span", { class: "cal-p", "aria-hidden": "true" }) : null
+    ]));
+  }
+  return h("div", { class: "cal" }, [
+    h("div", { class: "cal-g" }, cells),
+    h("p", { class: "glegend" }, [h("span", { class: "cal-d done mini" }, [h("span", { class: "cal-s", text: "2" })]), " séance faite (n°)  ",
+      h("span", { class: "cal-d mini" }, [h("span", { class: "cal-p" })]), " douleur  ", h("span", { class: "cal-d start mini" }), " début du cycle  ", h("span", { class: "cal-d end mini" }), " fin"])
+  ]);
+}
+function scoreSection(p, st) {
+  const sc = paxScore(p, st);
+  if (sc.note === null) return null;
+  return h("section", { class: "info" }, [
+    h("div", { class: "score-h" }, [h("h2", { text: "Note du mois" }), h("span", { class: "score-n", text: String(sc.note).replace(".", ",") + "/20" })]),
+    h("div", { class: "bars" }, sc.parts.map(x => h("div", { class: "bar-row" }, [
+      h("span", { class: "bar-l", text: x.label }),
+      h("span", { class: "bar-t" }, [h("span", { class: "bar-f", style: null, "data-v": x.v === null ? 0 : Math.round(x.v * 100) })]),
+      h("span", { class: "bar-v", text: x.v === null ? "–" : Math.round(x.v * 100) + " %" }),
+      h("span", { class: "bar-d", text: x.detail })
+    ]))),
+    h("p", { class: "hint", text: sc.sessions28 + " séance" + (sc.sessions28 > 1 ? "s" : "") + " sur 28 jours" + (sc.feeling !== null ? ", ressenti moyen " + String(sc.feeling).replace(".", ",") + "/10" : "") + (sc.pains ? ", " + sc.pains + " douleur" + (sc.pains > 1 ? "s" : "") + " signalée" + (sc.pains > 1 ? "s" : "") : ", aucune douleur") + ". Note : assiduité 40 %, progression 30 %, qualité 20 %, effort 10 %." })
+  ]);
+}
 function cycleGrid(st) {
   const rows = st.grid.map((w, i) => {
     const cells = [];
@@ -1285,6 +1332,8 @@ VIEWS.coachPax = function (params) {
   const notes = area(p.notes, v => { p.notes = v.slice(0, 5000); save(); }, 4);
   return screen(p.name, p.lastReportAt ? "Dernier rapport le " + frDate(p.lastReportAt) : "Aucun rapport reçu", [
     statusSection(p),
+    p.sessions.length || p.programSentAt ? h("section", null, [h("h2", { text: "Calendrier" }), paxCalendar(p, paxStatus(p))]) : null,
+    scoreSection(p, paxStatus(p)),
     al.length ? h("section", { class: "alerts" }, al.map(x => h("p", { class: "warn", text: x }))) : null,
     h("section", null, [
       h("h2", { text: "Connexion" }),

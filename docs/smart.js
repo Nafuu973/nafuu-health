@@ -392,3 +392,34 @@ function progressionSummary(p) {
     return { name: e.name, n: e.pts.length, text: (e.pts.length > 1 ? a.avg + u + " → " + z.avg + u : z.avg + u) + " par série" + (z.eff !== null ? ", effort " + z.eff : "") + " (" + e.pts.length + " séance" + (e.pts.length > 1 ? "s" : "") + ", " + trend + ")" };
   }).sort((x, y) => y.n - x.n);
 }
+
+/* ---------- Note du pax, sur 20 ---------- */
+
+function paxScore(p, st) {
+  st = st || paxStatus(p);
+  const recent = p.sessions.filter(s => daysSince(s.date) !== null && daysSince(s.date) <= 28);
+  const sets = [];
+  recent.forEach(s => s.items.forEach(i => i.sets.forEach(x => { if (x.done) sets.push(x); })));
+  const parts = [];
+  // Assiduité : séances faites sur attendues depuis le début du cycle
+  const assid = st.expectedNow ? Math.min(1, st.done / st.expectedNow) : (st.done ? 1 : null);
+  parts.push({ key: "assiduite", label: "Assiduité", w: 0.4, v: assid, detail: st.expectedNow ? st.done + " faites sur " + st.expectedNow + " attendues" : "Pas encore d'attendu" });
+  // Progression : exercices en hausse ou devenus plus faciles
+  const prog = progressionSummary(p).filter(x => x.n > 1);
+  const up = prog.filter(x => /en hausse|plus facile/.test(x.text)).length;
+  parts.push({ key: "progression", label: "Progression", w: 0.3, v: prog.length ? up / prog.length : null, detail: prog.length ? up + " exercices sur " + prog.length + " progressent" : "Pas assez de séances" });
+  // Qualité : séries propres
+  const clean = sets.length ? sets.filter(x => x.clean).length / sets.length : null;
+  parts.push({ key: "qualite", label: "Qualité", w: 0.2, v: clean, detail: sets.length ? Math.round(clean * 100) + " % de séries propres" : "Pas de série" });
+  // Effort : idéal entre 6 et 8
+  const eff = sets.map(x => x.effort).filter(e => e !== null && e !== undefined);
+  const avgEff = eff.length ? eff.reduce((a, b) => a + b, 0) / eff.length : null;
+  const effScore = avgEff === null ? null : avgEff >= 6 && avgEff <= 8 ? 1 : Math.max(0, 1 - Math.min(Math.abs(avgEff - 6), Math.abs(avgEff - 8)) / 4);
+  parts.push({ key: "effort", label: "Effort", w: 0.1, v: effScore, detail: avgEff === null ? "Pas d'effort noté" : "Moyenne " + String(Math.round(avgEff * 10) / 10).replace(".", ",") + "/10 (idéal 6 à 8)" });
+  const known = parts.filter(x => x.v !== null);
+  const wsum = known.reduce((a, x) => a + x.w, 0);
+  const note = wsum ? Math.round(known.reduce((a, x) => a + x.v * x.w, 0) / wsum * 200) / 10 : null;
+  const fe = recent.map(s => s.feeling).filter(x => x !== null && x !== undefined);
+  const pains = (p.pains || []).filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 28).length;
+  return { note: note, parts: parts, feeling: fe.length ? Math.round(fe.reduce((a, b) => a + b, 0) / fe.length * 10) / 10 : null, pains: pains, sessions28: recent.length };
+}
