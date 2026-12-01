@@ -412,11 +412,16 @@ function defaultProgram() {
 function evalItem(it) {
   if (!it || !it.sets.length) return null;
   const sets = it.sets;
-  const allDone = sets.length >= it.plannedSets * (it.sidesUsed ? 2 : 1) && sets.every(s => s.done && s.value >= it.target);
+  const per = it.sidesUsed ? 2 : 1, need = it.plannedSets * per;
+  const allDone = sets.length >= need && sets.every(s => s.done && s.value >= it.target);
   const clean = sets.every(s => s.clean);
   const efforts = sets.map(s => s.effort).filter(e => e !== null && e !== undefined);
   const maxEff = efforts.length ? Math.max.apply(null, efforts) : null;
-  return { allDone: allDone, clean: clean, maxEff: maxEff };
+  // Ce qu'il a réellement fait : séries cochées, une série oubliée tolérée.
+  const done = sets.filter(s => s.done);
+  const enough = sets.length >= need && done.length >= Math.max(per, need - per);
+  const minDone = done.length ? Math.min.apply(null, done.map(s => s.value)) : 0;
+  return { allDone: allDone, clean: clean, maxEff: maxEff, enough: enough, minDone: minDone, missed: need - done.length };
 }
 /* Mobilité : on ne progresse pas en répétitions. Puissance : qualité avant volume, 6 répétitions au plus. */
 const NO_PROGRESSION = new Set(["open-book", "anges-mur", "genou-mur", "fente-psoas", "squat-bras-assiste"]);
@@ -434,10 +439,15 @@ function computeProposals(p) {
         .map(d => ({ d: d, it: d.items.find(i => i.exId === item.exId) })).filter(x => x.it);
       if (!done.length) return;
       const r1 = evalItem(done[0].it), r2 = done[1] ? evalItem(done[1].it) : null;
-      const key = s.lieu + "-" + s.num + "-" + idx + "-" + item.exId + "@" + done[0].d.id;
+      // Clé v2 : les séances déjà validées avec l'ancienne règle sont revues une seule fois, sauf refus.
+      const legacy = s.lieu + "-" + s.num + "-" + idx + "-" + item.exId + "@" + done[0].d.id, key = legacy + "#2";
       if (decided.has(key)) return;
+      if (decided.has(legacy) && !(p.proposals || []).some(x => x.key === legacy && x.status === "accepted")) return;
       const base = { key: key, lieu: s.lieu, num: s.num, idx: idx, exId: item.exId, exName: ex.name, from: { sets: item.sets, target: item.target }, status: "pending", date: done[0].d.date };
-      const good = r1.allDone && r1.clean && r1.maxEff !== null && r1.maxEff <= 7;
+      const good = r1.allDone && r1.minDone >= item.target && r1.clean && r1.maxEff !== null && r1.maxEff <= 7;
+      // Fait au moins l'objectif, proprement, sans forcer, même avec une série pas cochée.
+      const real = !good && ex.unit !== "m" && r1.enough && r1.clean && r1.maxEff !== null && r1.maxEff <= 7 && r1.minDone >= item.target;
+      const miss = real && r1.missed > 0 ? " Une série pas cochée, les autres suffisent." : "";
       const easierEx = ladderStep(item.exId, -1, s.lieu, exs), harderEx = ladderStep(item.exId, 1, s.lieu, exs);
       const pains = painsOnExercise(p, ex.name, done[0].d.date.slice(0, 10));
       if (pains.length) {
@@ -452,17 +462,26 @@ function computeProposals(p) {
         else if (ex.unit === "reps" && item.target > 3) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: Math.max(3, item.target - 2) }, reason: "Effort de 9 ou plus sur les deux dernières séances." }));
         return;
       }
-      if (!good) return;
+      if (!good && !real) return;
+      // On part du réel : s'il a fait plus que prévu, l'objectif suit ce qu'il a fait.
+      const got = Math.max(item.target, r1.minDone), over = got > item.target;
+      const why = over ? "Prévu " + item.target + ", il en a fait " + got + " minimum, effort " + r1.maxEff + "." + miss : "Toutes les séries propres à " + item.target + ", effort " + r1.maxEff + "." + miss;
       if (ex.unit === "reps") {
-        if (item.target >= 12 && harderEx) p.proposals.push(Object.assign(base, { kind: "harder", newExId: harderEx.id, newName: harderEx.name, to: { sets: item.sets, target: harderEx.unit === "s" ? 20 : 6 }, reason: "Toutes les séries propres à " + item.target + " répétitions, effort " + r1.maxEff + "." }));
-        else if (item.target >= 12 && ex.harder) p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.harder, to: { sets: item.sets, target: 6 }, reason: "Toutes les séries propres à " + item.target + " répétitions, effort " + r1.maxEff + "." }));
-        else {
+        const cap = POWER.has(item.exId) ? 6 : 12;
+        if (got >= 12 && !POWER.has(item.exId) && harderEx) p.proposals.push(Object.assign(base, { kind: "harder", newExId: harderEx.id, newName: harderEx.name, to: { sets: item.sets, target: harderEx.unit === "s" ? 20 : 6 }, reason: why }));
+        else if (got >= 12 && !POWER.has(item.exId) && ex.harder) p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.harder, to: { sets: item.sets, target: 6 }, reason: why }));
+        else if (got >= 12 && !POWER.has(item.exId) && /avec lest$/.test(ex.name)) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: got + 1 }, reason: why + " Avec lest : on monte doucement, ou tu charges plus le sac." }));
+        else if (got >= 12 && !POWER.has(item.exId)) {
+          // Dernier niveau de l'échelle : une série de plus, puis du lest.
+          if (item.sets < 5) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets + 1, target: 12 }, reason: why + " Dernier niveau : une série de plus." }));
+          else p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.name + ", avec lest", to: { sets: 4, target: 8 }, reason: why + " Dernier niveau et 5 séries : on ajoute du lest (sac à dos chargé)." }));
+        } else {
           const inc = r1.maxEff <= 5 ? 2 : 1;
-          const nt = Math.min(POWER.has(item.exId) ? 6 : 12, item.target + inc);
-          if (nt > item.target) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: nt }, reason: "Toutes les séries propres, effort " + r1.maxEff + "." }));
+          const nt = Math.min(cap, got + inc);
+          if (nt > item.target) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: nt }, reason: why }));
         }
       } else if (ex.unit === "s") {
-        const nt = item.target + 5;
+        const nt = Math.max(item.target, r1.minDone) + 5;
         if (ex.plafond && nt >= ex.plafond && harderEx) p.proposals.push(Object.assign(base, { kind: "harder", newExId: harderEx.id, newName: harderEx.name, to: { sets: item.sets, target: harderEx.unit === "s" ? 20 : 8 }, reason: "Plafond presque atteint, effort " + r1.maxEff + "." }));
         else if (ex.plafond && nt >= ex.plafond && ex.harder) p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.harder, to: { sets: item.sets, target: Math.max(10, Math.round(item.target / 2)) }, reason: "Plafond presque atteint, effort " + r1.maxEff + "." }));
         else p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: nt }, reason: "Positions tenues propres, effort " + r1.maxEff + "." }));
