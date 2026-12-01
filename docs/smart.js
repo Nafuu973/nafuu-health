@@ -301,7 +301,18 @@ function paxStatus(p) {
   const cycleOver = start && days >= weeks * 7;
   const last14 = p.sessions.filter(s => daysSince(s.date) !== null && daysSince(s.date) <= 14).length;
   const expected14 = Math.min(perWeek * 2, start ? Math.ceil(Math.min(days, 14) / 7 * perWeek) : perWeek * 2);
-  return { week: week, weeks: weeks, done: done.length, planned: planned, next: next, last: last, end: end, cycleOver: !!cycleOver,
+  // Attendus : rythme prévu de perWeek séances par semaine depuis le début du cycle
+  const expectedNow = start ? Math.min(planned, Math.floor(Math.min(days, weeks * 7) * perWeek / 7)) : 0;
+  const late = start && !cycleOver ? Math.max(0, expectedNow - done.length) : 0;
+  const grid = [];
+  for (let w = 0; w < weeks; w++) {
+    const from = start ? new Date(new Date(start).getTime() + w * 7 * 86400000) : null, to = from ? new Date(from.getTime() + 7 * 86400000) : null;
+    const inWeek = from ? done.filter(s => new Date(s.date) >= from && new Date(s.date) < to) : [];
+    const dayIn = from ? Math.floor((Date.now() - from.getTime()) / 86400000) : -1;
+    const expected = dayIn < 0 ? 0 : dayIn >= 7 ? perWeek : Math.floor(dayIn * perWeek / 7);
+    grid.push({ from: from ? from.toISOString() : null, current: dayIn >= 0 && dayIn < 7, past: dayIn >= 7, sessions: inWeek, expected: expected });
+  }
+  return { week: week, weeks: weeks, perWeek: perWeek, expectedNow: expectedNow, late: late, grid: grid, done: done.length, planned: planned, next: next, last: last, end: end, cycleOver: !!cycleOver,
     last14: last14, expected14: expected14, daysSinceLast: last ? daysSince(last.date) : null };
 }
 function nextAction(p, st) {
@@ -311,6 +322,7 @@ function nextAction(p, st) {
   if (p.programDirty) return "Ton programme modifié n'est pas encore envoyé : envoie-le.";
   if (pend) return pend + " progression" + (pend > 1 ? "s" : "") + " à valider, puis renvoie le programme.";
   if (st.cycleOver) return "Cycle terminé : appuie sur « Créer le cycle suivant » et envoie-lui le test de départ.";
+  if (st.late >= 1) return "Relance-le : " + st.late + " séance" + (st.late > 1 ? "s" : "") + " de retard sur le rythme prévu (" + st.done + " faite" + (st.done > 1 ? "s" : "") + " sur " + st.expectedNow + " attendue" + (st.expectedNow > 1 ? "s" : "") + " à ce jour).";
   if (st.daysSinceLast !== null && st.daysSinceLast > 5) return "Relance-le : " + st.daysSinceLast + " jours sans séance.";
   if (!st.last) return "Rien à envoyer : il a son programme, attends son premier rapport.";
   return "Rien à envoyer : il a ses séances jusqu'au " + frDate(st.end) + ". Attends son prochain rapport.";
@@ -379,4 +391,35 @@ function progressionSummary(p) {
     if (e.pts.length > 1) trend = z.avg > a.avg ? "en hausse" : z.avg < a.avg ? "en baisse" : (z.eff !== null && a.eff !== null && z.eff < a.eff ? "plus facile" : "stable");
     return { name: e.name, n: e.pts.length, text: (e.pts.length > 1 ? a.avg + u + " → " + z.avg + u : z.avg + u) + " par série" + (z.eff !== null ? ", effort " + z.eff : "") + " (" + e.pts.length + " séance" + (e.pts.length > 1 ? "s" : "") + ", " + trend + ")" };
   }).sort((x, y) => y.n - x.n);
+}
+
+/* ---------- Note du pax, sur 20 ---------- */
+
+function paxScore(p, st) {
+  st = st || paxStatus(p);
+  const recent = p.sessions.filter(s => daysSince(s.date) !== null && daysSince(s.date) <= 28);
+  const sets = [];
+  recent.forEach(s => s.items.forEach(i => i.sets.forEach(x => { if (x.done) sets.push(x); })));
+  const parts = [];
+  // Assiduité : séances faites sur attendues depuis le début du cycle
+  const assid = st.expectedNow ? Math.min(1, st.done / st.expectedNow) : (st.done ? 1 : null);
+  parts.push({ key: "assiduite", label: "Assiduité", w: 0.4, v: assid, detail: st.expectedNow ? st.done + " faites sur " + st.expectedNow + " attendues" : "Pas encore d'attendu" });
+  // Progression : exercices en hausse ou devenus plus faciles
+  const prog = progressionSummary(p).filter(x => x.n > 1);
+  const up = prog.filter(x => /en hausse|plus facile/.test(x.text)).length;
+  parts.push({ key: "progression", label: "Progression", w: 0.3, v: prog.length ? up / prog.length : null, detail: prog.length ? up + " exercices sur " + prog.length + " progressent" : "Pas assez de séances" });
+  // Qualité : séries propres
+  const clean = sets.length ? sets.filter(x => x.clean).length / sets.length : null;
+  parts.push({ key: "qualite", label: "Qualité", w: 0.2, v: clean, detail: sets.length ? Math.round(clean * 100) + " % de séries propres" : "Pas de série" });
+  // Effort : idéal entre 6 et 8
+  const eff = sets.map(x => x.effort).filter(e => e !== null && e !== undefined);
+  const avgEff = eff.length ? eff.reduce((a, b) => a + b, 0) / eff.length : null;
+  const effScore = avgEff === null ? null : avgEff >= 6 && avgEff <= 8 ? 1 : Math.max(0, 1 - Math.min(Math.abs(avgEff - 6), Math.abs(avgEff - 8)) / 4);
+  parts.push({ key: "effort", label: "Effort", w: 0.1, v: effScore, detail: avgEff === null ? "Pas d'effort noté" : "Moyenne " + String(Math.round(avgEff * 10) / 10).replace(".", ",") + "/10 (idéal 6 à 8)" });
+  const known = parts.filter(x => x.v !== null);
+  const wsum = known.reduce((a, x) => a + x.w, 0);
+  const note = wsum ? Math.round(known.reduce((a, x) => a + x.v * x.w, 0) / wsum * 200) / 10 : null;
+  const fe = recent.map(s => s.feeling).filter(x => x !== null && x !== undefined);
+  const pains = (p.pains || []).filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 28).length;
+  return { note: note, parts: parts, feeling: fe.length ? Math.round(fe.reduce((a, b) => a + b, 0) / fe.length * 10) / 10 : null, pains: pains, sessions28: recent.length };
 }

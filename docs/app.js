@@ -1137,7 +1137,9 @@ function paxAlerts(p) {
   if (p.tests.some(t => t.blocked)) a.push("Test bloqué par une question de santé");
   const recentPains = p.pains.filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 14);
   if (recentPains.length) a.push(recentPains.length + " douleur" + (recentPains.length > 1 ? "s" : "") + " sur 14 jours");
-  if (ds !== null && ds > 5) a.push(ds + " jours sans séance");
+  const stA = paxStatus(p);
+  if (stA.late >= 1) a.push("En retard : " + stA.late + " séance" + (stA.late > 1 ? "s" : "") + " (" + stA.done + " faite" + (stA.done > 1 ? "s" : "") + " sur " + stA.expectedNow + " attendue" + (stA.expectedNow > 1 ? "s" : "") + ")");
+  else if (ds !== null && ds > 5) a.push(ds + " jours sans séance");
   const hard = p.sessions.slice(-2).filter(s => s.items.some(i => i.sets.some(x => x.effort >= 9)));
   if (hard.length === 2) a.push("Effort de 9 ou plus deux fois de suite");
   const pend = (p.proposals || []).filter(x => x.status === "pending").length;
@@ -1163,7 +1165,7 @@ VIEWS.coachHome = function () {
     sorted.length ? h("nav", { class: "menu" }, sorted.map(p => {
       const al = paxAlerts(p);
       const st = paxStatus(p);
-      const line = (p.programSentAt ? "Semaine " + st.week + "/" + st.weeks + ", " : "") + st.done + " séance" + (st.done > 1 ? "s" : "") + ". " + nextAction(p, st);
+      const line = (p.programSentAt ? "Semaine " + st.week + "/" + st.weeks + ", " : "") + st.done + "/" + st.planned + " séances. " + nextAction(p, st);
       return navRow(p.name, line, () => go("coachPax", { id: p.id }), p.unseen ? "Nouveau" : (al.length ? String(al.length) : null));
     })) : h("p", { text: "Aucun pax pour l'instant. Ajoute ton premier pax, puis envoie-lui son programme." }),
     h("nav", { class: "menu" }, [
@@ -1186,6 +1188,72 @@ VIEWS.coachAddPax = function () {
   } })] });
 };
 
+const JOURS = ["L", "M", "M", "J", "V", "S", "D"];
+function dayKey(d) { const x = new Date(d); return x.getFullYear() + "-" + x.getMonth() + "-" + x.getDate(); }
+function paxCalendar(p, st) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const monday = new Date(today); monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  const first = new Date(monday); first.setDate(monday.getDate() - 28);
+  const byDay = {}, painDay = {};
+  p.sessions.forEach(s => { (byDay[dayKey(s.date)] = byDay[dayKey(s.date)] || []).push(s); });
+  (p.pains || []).forEach(x => { painDay[dayKey(x.date)] = true; });
+  const cs = p.cycleStartAt || p.programSentAt, csKey = cs ? dayKey(cs) : null, endKey = st.end ? dayKey(st.end) : null;
+  const cells = JOURS.map(j => h("span", { class: "cal-h", text: j }));
+  for (let i = 0; i < 35; i++) {
+    const d = new Date(first); d.setDate(first.getDate() + i);
+    const k = dayKey(d), ss = byDay[k] || [];
+    let cls = "cal-d";
+    if (d > today) cls += " fut";
+    if (k === dayKey(today)) cls += " today";
+    if (ss.length) cls += " done";
+    if (k === csKey) cls += " start";
+    if (k === endKey) cls += " end";
+    const title = d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) + (ss.length ? " : séance " + ss.map(s => s.num + " " + s.lieu + (s.feeling !== null ? ", ressenti " + s.feeling + "/10" : "")).join(" et ") : "") + (painDay[k] ? ", douleur signalée" : "") + (k === csKey ? ", début du cycle" : "") + (k === endKey ? ", fin du cycle" : "");
+    cells.push(h("span", { class: cls, title: title, "aria-label": title }, [
+      h("span", { class: "cal-n", text: String(d.getDate()) }),
+      ss.length ? h("span", { class: "cal-s", text: ss.map(s => s.num).join("+") }) : null,
+      painDay[k] ? h("span", { class: "cal-p", "aria-hidden": "true" }) : null
+    ]));
+  }
+  return h("div", { class: "cal" }, [
+    h("div", { class: "cal-g" }, cells),
+    h("p", { class: "glegend" }, [h("span", { class: "cal-d done mini" }, [h("span", { class: "cal-s", text: "2" })]), " séance faite (n°)  ",
+      h("span", { class: "cal-d mini" }, [h("span", { class: "cal-p" })]), " douleur  ", h("span", { class: "cal-d start mini" }), " début du cycle  ", h("span", { class: "cal-d end mini" }), " fin"])
+  ]);
+}
+function scoreSection(p, st) {
+  const sc = paxScore(p, st);
+  if (sc.note === null) return null;
+  return h("section", { class: "info" }, [
+    h("div", { class: "score-h" }, [h("h2", { text: "Note du mois" }), h("span", { class: "score-n", text: String(sc.note).replace(".", ",") + "/20" })]),
+    h("div", { class: "bars" }, sc.parts.map(x => h("div", { class: "bar-row" }, [
+      h("span", { class: "bar-l", text: x.label }),
+      h("span", { class: "bar-t" }, [h("span", { class: "bar-f", style: null, "data-v": x.v === null ? 0 : Math.round(x.v * 100) })]),
+      h("span", { class: "bar-v", text: x.v === null ? "–" : Math.round(x.v * 100) + " %" }),
+      h("span", { class: "bar-d", text: x.detail })
+    ]))),
+    h("p", { class: "hint", text: sc.sessions28 + " séance" + (sc.sessions28 > 1 ? "s" : "") + " sur 28 jours" + (sc.feeling !== null ? ", ressenti moyen " + String(sc.feeling).replace(".", ",") + "/10" : "") + (sc.pains ? ", " + sc.pains + " douleur" + (sc.pains > 1 ? "s" : "") + " signalée" + (sc.pains > 1 ? "s" : "") : ", aucune douleur") + ". Note : assiduité 40 %, progression 30 %, qualité 20 %, effort 10 %." })
+  ]);
+}
+function cycleGrid(st) {
+  const rows = st.grid.map((w, i) => {
+    const cells = [];
+    for (let k = 0; k < Math.max(st.perWeek, w.sessions.length); k++) {
+      const s = w.sessions[k];
+      let cls = "cell", label = "";
+      if (s) { cls += " done"; label = String(s.num); }
+      else if (k < w.expected) { cls += " late"; label = "!"; }
+      else if (w.current || w.past) cls += " todo"; else cls += " future";
+      cells.push(h("span", { class: cls, title: s ? "Séance " + s.num + " " + s.lieu + ", " + shortDate(s.date) : (k < w.expected ? "Attendue, pas faite" : "À venir"), text: label }));
+    }
+    return h("div", { class: "grow" + (w.current ? " now" : "") }, [
+      h("span", { class: "gw", text: "S" + (i + 1) + (w.from ? ", " + shortDate(w.from) : "") }), h("span", { class: "gcells" }, cells)
+    ]);
+  });
+  return h("div", { class: "cgrid", role: "img", "aria-label": st.done + " séances faites, " + st.expectedNow + " attendues à ce jour, " + st.planned + " prévues dans le cycle" }, rows.concat([
+    h("p", { class: "glegend" }, [h("span", { class: "cell done", text: "1" }), " faite (n° de séance)  ", h("span", { class: "cell late", text: "!" }), " en retard  ", h("span", { class: "cell todo" }), " à faire"])
+  ]));
+}
 function statusSection(p) {
   const st = paxStatus(p);
   const rows = [];
@@ -1196,6 +1264,7 @@ function statusSection(p) {
   rows.push(["Régularité", st.last14 + " séance" + (st.last14 > 1 ? "s" : "") + " sur les 14 derniers jours"]);
   return h("section", { class: "info" }, [
     h("h2", { text: "Où il en est" }),
+    p.programSentAt ? cycleGrid(st) : null,
     h("dl", { class: "kv" }, rows.map(r => [h("dt", { text: r[0] }), h("dd", { text: r[1] })]).flat()),
     h("p", { class: "todo-line", text: nextAction(p, st) })
   ]);
@@ -1263,6 +1332,8 @@ VIEWS.coachPax = function (params) {
   const notes = area(p.notes, v => { p.notes = v.slice(0, 5000); save(); }, 4);
   return screen(p.name, p.lastReportAt ? "Dernier rapport le " + frDate(p.lastReportAt) : "Aucun rapport reçu", [
     statusSection(p),
+    p.sessions.length || p.programSentAt ? h("section", null, [h("h2", { text: "Calendrier" }), paxCalendar(p, paxStatus(p))]) : null,
+    scoreSection(p, paxStatus(p)),
     al.length ? h("section", { class: "alerts" }, al.map(x => h("p", { class: "warn", text: x }))) : null,
     h("section", null, [
       h("h2", { text: "Connexion" }),
