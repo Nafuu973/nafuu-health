@@ -141,9 +141,10 @@ const PAIN_PATTERNS = {
 function itemHistory(p, s, exId) {
   return p.sessions.filter(d => d.num === s.num && d.lieu === s.lieu).sort((a, b) => (a.date < b.date ? -1 : 1))
     .map(d => d.items.find(i => i.exId === exId)).filter(Boolean).map(i => {
-      const done = i.sets.filter(x => x.done), eff = i.sets.map(x => x.effort).filter(e => e !== null && e !== undefined);
-      return { avg: done.length ? done.reduce((a, x) => a + x.value, 0) / done.length : 0, maxEff: eff.length ? Math.max.apply(null, eff) : null,
-        clean: i.sets.every(x => x.clean), allDone: i.sets.length >= i.plannedSets * (i.sidesUsed ? 2 : 1) && i.sets.every(x => x.done && x.value >= i.target) };
+      const r = evalItem(i), done = i.sets.filter(x => x.done);
+      // Fait : toutes les séries, ou une seule oubliée, au moins à l'objectif.
+      return { avg: done.length ? done.reduce((a, x) => a + x.value, 0) / done.length : 0, maxEff: r.maxEff, clean: r.clean,
+        allDone: (r.allDone || r.enough) && r.minDone >= i.target, minDone: r.minDone };
     });
 }
 function startTarget(e, fallback) { return e.unit === "s" ? 20 : e.unit === "m" ? fallback + 100 : 6; }
@@ -174,12 +175,13 @@ function buildNextCycle(p) {
       const hist = itemHistory(p, s, it.exId);
       if (!hist.length) return;
       const last = hist[hist.length - 1], prev = hist[hist.length - 2];
-      const strong = last.allDone && last.clean && last.maxEff !== null && last.maxEff <= 7;
+      const strong = last.allDone && last.minDone >= it.target && last.clean && last.maxEff !== null && last.maxEff <= 7;
+      const got = Math.max(it.target, last.minDone);
       const tooHard = (last.maxEff !== null && last.maxEff >= 9) || !last.allDone;
       const plateau = hist.length >= 3 && last.avg <= hist[hist.length - 3].avg;
-      if (strong && !lowAdh && (it.target >= 10 || (ex.unit === "s" && it.target >= 40))) {
+      if (strong && !lowAdh && (ex.unit === "reps" ? got >= 10 : ex.unit === "s" && got >= 40)) {
         const e = ladderStep(it.exId, 1, s.lieu, lib);
-        if (e && !taken.has(e.id)) { swap(it, e, startTarget(e, it.target)); return push("Séries propres à " + before.split(" ").pop() + ", effort " + last.maxEff + " : niveau suivant."); }
+        if (e && !taken.has(e.id)) { const was = it.target; swap(it, e, startTarget(e, it.target)); return push("Séries propres à " + got + (got > was ? " (prévu " + was + ")" : "") + ", effort " + last.maxEff + " : niveau suivant."); }
       }
       if (tooHard && prev && prev.maxEff !== null && prev.maxEff >= 9) {
         const e = ladderStep(it.exId, -1, s.lieu, lib);
@@ -194,7 +196,8 @@ function buildNextCycle(p) {
       }
       if (strong && !lowAdh && ex.unit === "reps") {
         const cap = typeof POWER !== "undefined" && POWER.has(it.exId) ? 6 : 12;
-        if (it.target < cap) { it.target = Math.min(cap, it.target + 1); return push("Séries propres, effort " + last.maxEff + " : une répétition de plus."); }
+        const was2 = it.target;
+        if (was2 < cap) { it.target = Math.min(cap, got + 1); return push(got > was2 ? "Il en a fait " + got + " au lieu de " + was2 + ", effort " + last.maxEff + " : on part du réel." : "Séries propres, effort " + last.maxEff + " : une répétition de plus."); }
       }
     });
   });

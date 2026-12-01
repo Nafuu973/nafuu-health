@@ -315,8 +315,28 @@ function paxStatus(p) {
   return { week: week, weeks: weeks, perWeek: perWeek, expectedNow: expectedNow, late: late, grid: grid, done: done.length, planned: planned, next: next, last: last, end: end, cycleOver: !!cycleOver,
     last14: last14, expected14: expected14, daysSinceLast: last ? daysSince(last.date) : null };
 }
+/* Test envoyé, résultats pas encore reçus */
+function testPending(p) { return !!p.testSentAt && !p.tests.some(t => t.date > p.testSentAt || t.receivedAt > p.testSentAt); }
+function dayMonth(iso) { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }); }
+function lastMeasure(p) { return (p.measures || []).reduce((a, m) => (!a || m.date > a.date ? m : a), null); }
+
+/* Relance WhatsApp prête à envoyer, dans le ton du coach. Null si rien à relancer. */
+function relanceFor(p, st) {
+  st = st || paxStatus(p);
+  const n = p.name.replace(/[^\p{L}\p{N} '-]/gu, "").trim().split(" ")[0] || "";
+  if (testPending(p) && daysSince(p.testSentAt) >= 3) return { why: "Test envoyé le " + dayMonth(p.testSentAt) + ", toujours pas reçu",
+    text: "Yo " + n + " t'as pu faire le test de départ que je t'ai envoyé le " + dayMonth(p.testSentAt) + " ? Tu le fais tranquille à ton rythme et dès que c'est fini tu m'envoies le rapport depuis l'app comme ça je te prépare ton programme" };
+  if (p.programSentAt && (st.late >= 1 || (st.daysSinceLast !== null && st.daysSinceLast > 5))) return { why: st.late >= 1 ? st.late + " séance" + (st.late > 1 ? "s" : "") + " de retard" : st.daysSinceLast + " jours sans séance",
+    text: "Yo " + n + " je vois que t'en es à " + st.done + " séance" + (st.done > 1 ? "s" : "") + " sur " + st.expectedNow + " prévue" + (st.expectedNow > 1 ? "s" : "") + " pour l'instant, tout va bien de ton côté ? Si t'as un souci d'emploi du temps ou une douleur dis-le moi on adapte le programme, et pense à m'envoyer ton rapport après chaque séance" };
+  const lm = lastMeasure(p);
+  if (p.programSentAt && p.sessions.length && (!lm || daysSince(lm.date) >= 30)) return { why: lm ? "Dernière mesure il y a " + daysSince(lm.date) + " jours" : "Aucune mesure reçue",
+    text: "Yo " + n + " quand t'as deux minutes un matin avant de manger tu te pèses et tu prends ton tour de taille au niveau du nombril, tu le notes dans Mesures dans l'app et tu m'envoies ton rapport, ça me sert à suivre ton évolution" };
+  return null;
+}
+
 function nextAction(p, st) {
   const pend = (p.proposals || []).filter(x => x.status === "pending").length;
+  if (!p.programSentAt && testPending(p)) return daysSince(p.testSentAt) >= 3 ? "Relance-le : test envoyé le " + frDate(p.testSentAt) + ", toujours pas reçu." : "Test envoyé le " + frDate(p.testSentAt) + " : attends ses résultats.";
   if (!p.programSentAt) return "Envoie-lui son premier programme.";
   if (p.draft) return p.draft.kind === "cycle" ? "Le cycle suivant est prêt : vérifie-le, valide-le puis envoie-le." : p.draft.kind === "suite" ? "Le programme suivant est prêt : vérifie-le, valide-le puis envoie-le." : "Un programme d'après son test est prêt : vérifie-le, valide-le puis envoie-le.";
   if (p.programDirty) return "Ton programme modifié n'est pas encore envoyé : envoie-le.";
