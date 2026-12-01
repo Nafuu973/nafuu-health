@@ -343,7 +343,7 @@ function importReport(o) {
   if (o.profile && o.profile.birth) p.profile = { firstName: str(o.profile.firstName, 80), birth: str(o.profile.birth, 20) };
   if (o.consent) p.consent = o.consent && typeof o.consent === "object" ? { date: str(o.consent.date, 40), health: !!o.consent.health, version: str(o.consent.version, 10), parent: str(o.consent.parent, 80) } : null;
   mergeById(p.sessions, arr(o.sessions, 2000).map(cleanDoneSession));
-  mergeById(p.tests, arr(o.tests, 100).map(t => ({ id: str(t.id, 40), date: str(t.date, 40), blocked: !!t.blocked, skipped: arr(t.skipped, 20).map(x => str(x, 40)), values: cleanValues(t.values) })));
+  mergeById(p.tests, arr(o.tests, 100).map(t => ({ id: str(t.id, 40), date: str(t.date, 40), blocked: !!t.blocked, skipped: arr(t.skipped, 20).map(x => str(x, 40)), values: cleanValues(t.values), receivedAt: new Date().toISOString() })));
   mergeById(p.measures, arr(o.measures, 2000).map(m => ({ id: str(m.id, 40), date: str(m.date, 40), poids: num(m.poids), tour: num(m.tour), pouls: num(m.pouls) })));
   mergeById(p.pains, arr(o.pains, 2000).map(cleanPain));
   if (!forced) {
@@ -776,7 +776,8 @@ VIEWS.paxHome = function () {
   kids.push(h("nav", { class: "menu" }, [
     navRow("Test de départ", P.testDraft ? "En cours, reprends où tu en étais" : t ? "Fait le " + frDate(t.date) : "À faire avant de commencer", () => go("test")),
     navRow("Mes séances", P.sessions.length ? P.sessions.length + " faites" : "Aucune pour l'instant", () => go("history")),
-    navRow("Mesures", "Poids, tour de taille, pouls", () => go("measures")),
+    (() => { const lm = P.measures.reduce((a, m) => (!a || m.date > a.date ? m : a), null), dm = lm ? daysSince(lm.date) : null, due = !!prog && P.sessions.length > 0 && (dm === null || dm >= 30);
+      return navRow("Mesures", due ? (dm === null ? "À faire : pèse-toi et note ton tour de taille" : "À refaire : dernière il y a " + dm + " jours") : "Poids, tour de taille, pouls", () => go("measures"), due ? "!" : null); })(),
     navRow("Envoyer mon rapport au coach", newCount ? newCount + " nouveautés depuis le dernier envoi" : "Rien de nouveau", () => go("report"), newCount ? String(newCount) : null),
     prog ? navRow("Importer un nouveau programme", "Si le lien de ton coach ne s'est pas ouvert tout seul", () => go("paste", { title: "Importer un programme" })) : null,
     P.coach && P.coach.phone && !P.announcedAt ? navRow("Prévenir mon coach que je suis prêt", "Un message WhatsApp en un appui", () => go("announce")) : null,
@@ -1154,6 +1155,7 @@ function paxAlerts(p) {
   const last = p.sessions.length ? p.sessions.slice().sort((x, y) => (x.date < y.date ? 1 : -1))[0] : null;
   const ds = last ? daysSince(last.date) : null;
   if (p.tests.some(t => t.blocked)) a.push("Test bloqué par une question de santé");
+  if (testPending(p) && daysSince(p.testSentAt) >= 3) a.push("Test envoyé le " + shortDate(p.testSentAt) + ", pas encore reçu");
   const recentPains = p.pains.filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 14);
   if (recentPains.length) a.push(recentPains.length + " douleur" + (recentPains.length > 1 ? "s" : "") + " sur 14 jours");
   const stA = paxStatus(p);
@@ -1173,10 +1175,39 @@ function paxAlerts(p) {
   return a;
 }
 
+function coachBackup() {
+  S.coach.lastBackupAt = new Date().toISOString(); save();
+  shareFile("sauvegarde-coach-" + new Date().toISOString().slice(0, 10) + ".json", { type: "nafuu-sauvegarde", v: 1, date: new Date().toISOString(), data: S });
+  render();
+}
+function relanceSection(p) {
+  const r = relanceFor(p);
+  if (!r || !p.phone) return null;
+  return h("section", null, [
+    h("button", { class: "btn primary", text: "Relancer sur WhatsApp", onclick: () => { p.relancedAt = new Date().toISOString(); save(); openWhatsApp(p.phone, r.text); } }),
+    h("p", { class: "hint", text: r.why + ". Le message est déjà écrit, tu peux le modifier dans WhatsApp avant d'envoyer." + (p.relancedAt ? " Dernière relance le " + frDate(p.relancedAt) + "." : "") })
+  ]);
+}
+function measureTrend(p) {
+  const ms = p.measures.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
+  const out = [["poids", "kg", "Poids"], ["tour", "cm", "Tour de taille"]].map(([k, u, l]) => {
+    const v = ms.filter(m => m[k]); if (v.length < 2) return null;
+    const a = v[0], b = v[v.length - 1], d = Math.round((b[k] - a[k]) * 10) / 10, f = x => String(x).replace(".", ",");
+    return l + " : " + f(a[k]) + " → " + f(b[k]) + " " + u + " (" + (d > 0 ? "+" : "") + f(d) + ") depuis le " + dayMonth(a.date);
+  }).filter(Boolean);
+  const lm = ms[ms.length - 1];
+  out.push("Dernière mesure il y a " + daysSince(lm.date) + " jours" + (daysSince(lm.date) >= 30 ? " : demande-lui de se remesurer." : "."));
+  return h("p", { class: "hint", text: out.join(". ") });
+}
 VIEWS.coachHome = function () {
   const C = S.coach;
   const sorted = C.pax.slice().sort((a, b) => paxAlerts(b).length - paxAlerts(a).length);
+  const hasData = C.pax.some(p => p.sessions.length || p.tests.length), dsb = daysSince(C.lastBackupAt);
   return screen("Tes pax", C.name, [
+    hasData && (dsb === null || dsb >= 7) ? h("section", { class: "alerts" }, [
+      h("p", { class: "warn", text: (dsb === null ? "Aucune sauvegarde faite." : "Dernière sauvegarde il y a " + dsb + " jours.") + " Tout est seulement sur ce téléphone : si tu le perds, tu perds tes pax." }),
+      h("button", { class: "btn ghost", text: "Sauvegarder maintenant", onclick: coachBackup })
+    ]) : null,
     h("div", { class: "row" }, [
       h("button", { class: "btn primary", text: "Ajouter un pax", onclick: () => go("coachAddPax") }),
       h("button", { class: "btn ghost", text: "Importer un rapport", onclick: () => go("paste", { title: "Importer un rapport", lead: "Dans WhatsApp, reste appuyé sur le message de ton pax, copie-le, puis colle-le ici." }) })
@@ -1354,6 +1385,7 @@ VIEWS.coachPax = function (params) {
     p.sessions.length || p.programSentAt ? h("section", null, [h("h2", { text: "Calendrier" }), paxCalendar(p, paxStatus(p))]) : null,
     scoreSection(p, paxStatus(p)),
     al.length ? h("section", { class: "alerts" }, al.map(x => h("p", { class: "warn", text: x }))) : null,
+    relanceSection(p),
     h("section", null, [
       h("h2", { text: "Connexion" }),
       h("p", { class: p.connectedAt ? "" : "hint", text: p.connectedAt ? "Connecté depuis le " + frDate(p.connectedAt) + "." : (p.invitedAt ? "Invitation envoyée le " + frDate(p.invitedAt) + ". Il te préviendra sur WhatsApp une fois l'app installée." : "Pas encore invité.") }),
@@ -1401,7 +1433,7 @@ VIEWS.coachPax = function (params) {
     h("section", null, [h("h2", { text: "Test de départ" }), lastTest ? testSummary(lastTest, p.tests.length > 1 ? p.tests[p.tests.length - 2] : null) : h("p", { class: "hint", text: "Pas encore reçu." })]),
     p.pains.length ? h("section", null, [h("h2", { text: "Douleurs" }), h("ul", { class: "list" }, p.pains.slice().reverse().slice(0, 15).map(x =>
       h("li", { text: shortDate(x.date) + ", " + x.zone + (x.intensity !== null ? ", " + x.intensity + "/10" : "") + (x.context ? ", " + x.context : "") + (x.comment ? ". " + x.comment : "") })))]) : null,
-    p.measures.length ? h("section", null, [h("h2", { text: "Mesures" }), h("ul", { class: "list" }, p.measures.slice().reverse().slice(0, 10).map(m =>
+    p.measures.length ? h("section", null, [h("h2", { text: "Mesures" }), measureTrend(p), h("ul", { class: "list" }, p.measures.slice().reverse().slice(0, 10).map(m =>
       h("li", { text: shortDate(m.date) + " : " + [m.poids ? m.poids + " kg" : "", m.tour ? "taille " + m.tour + " cm" : "", m.pouls ? "pouls " + m.pouls : ""].filter(Boolean).join(", ") })))]) : null,
     h("section", null, [
       h("h2", { text: "Contact" }),
@@ -1572,7 +1604,7 @@ VIEWS.coachSettings = function () {
     field("Ton nom", input("text", C.name, v => { C.name = v.slice(0, 80); save(); })),
     field("Ton numéro WhatsApp", input("tel", C.phone ? "+" + C.phone : "", v => { C.phone = v.replace(/\D/g, "").slice(0, 15); save(); }, { inputmode: "tel" })),
     h("nav", { class: "menu" }, [
-      navRow("Sauvegarder toutes les données", "Pax, programmes, rapports, bibliothèque", () => shareFile("sauvegarde-coach-" + new Date().toISOString().slice(0, 10) + ".json", { type: "nafuu-sauvegarde", v: 1, date: new Date().toISOString(), data: S })),
+      navRow("Sauvegarder toutes les données", S.coach.lastBackupAt ? "Dernière le " + frDate(S.coach.lastBackupAt) : "Pax, programmes, rapports, bibliothèque", coachBackup),
       navRow("Restaurer une sauvegarde", null, pickFile),
       navRow("Tout effacer", "Supprime toutes les données de ce téléphone", () => confirmSheet("Tout effacer ?", "Tous tes pax, leurs rapports, tes programmes et ta bibliothèque seront supprimés. Fais une sauvegarde avant si tu veux les garder.", "Tout effacer", wipe, true))
     ]),
