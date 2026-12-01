@@ -1137,7 +1137,9 @@ function paxAlerts(p) {
   if (p.tests.some(t => t.blocked)) a.push("Test bloqué par une question de santé");
   const recentPains = p.pains.filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 14);
   if (recentPains.length) a.push(recentPains.length + " douleur" + (recentPains.length > 1 ? "s" : "") + " sur 14 jours");
-  if (ds !== null && ds > 5) a.push(ds + " jours sans séance");
+  const stA = paxStatus(p);
+  if (stA.late >= 1) a.push("En retard : " + stA.late + " séance" + (stA.late > 1 ? "s" : "") + " (" + stA.done + " faite" + (stA.done > 1 ? "s" : "") + " sur " + stA.expectedNow + " attendue" + (stA.expectedNow > 1 ? "s" : "") + ")");
+  else if (ds !== null && ds > 5) a.push(ds + " jours sans séance");
   const hard = p.sessions.slice(-2).filter(s => s.items.some(i => i.sets.some(x => x.effort >= 9)));
   if (hard.length === 2) a.push("Effort de 9 ou plus deux fois de suite");
   const pend = (p.proposals || []).filter(x => x.status === "pending").length;
@@ -1163,7 +1165,7 @@ VIEWS.coachHome = function () {
     sorted.length ? h("nav", { class: "menu" }, sorted.map(p => {
       const al = paxAlerts(p);
       const st = paxStatus(p);
-      const line = (p.programSentAt ? "Semaine " + st.week + "/" + st.weeks + ", " : "") + st.done + " séance" + (st.done > 1 ? "s" : "") + ". " + nextAction(p, st);
+      const line = (p.programSentAt ? "Semaine " + st.week + "/" + st.weeks + ", " : "") + st.done + "/" + st.planned + " séances. " + nextAction(p, st);
       return navRow(p.name, line, () => go("coachPax", { id: p.id }), p.unseen ? "Nouveau" : (al.length ? String(al.length) : null));
     })) : h("p", { text: "Aucun pax pour l'instant. Ajoute ton premier pax, puis envoie-lui son programme." }),
     h("nav", { class: "menu" }, [
@@ -1186,6 +1188,25 @@ VIEWS.coachAddPax = function () {
   } })] });
 };
 
+function cycleGrid(st) {
+  const rows = st.grid.map((w, i) => {
+    const cells = [];
+    for (let k = 0; k < Math.max(st.perWeek, w.sessions.length); k++) {
+      const s = w.sessions[k];
+      let cls = "cell", label = "";
+      if (s) { cls += " done"; label = String(s.num); }
+      else if (k < w.expected) { cls += " late"; label = "!"; }
+      else if (w.current || w.past) cls += " todo"; else cls += " future";
+      cells.push(h("span", { class: cls, title: s ? "Séance " + s.num + " " + s.lieu + ", " + shortDate(s.date) : (k < w.expected ? "Attendue, pas faite" : "À venir"), text: label }));
+    }
+    return h("div", { class: "grow" + (w.current ? " now" : "") }, [
+      h("span", { class: "gw", text: "S" + (i + 1) + (w.from ? ", " + shortDate(w.from) : "") }), h("span", { class: "gcells" }, cells)
+    ]);
+  });
+  return h("div", { class: "cgrid", role: "img", "aria-label": st.done + " séances faites, " + st.expectedNow + " attendues à ce jour, " + st.planned + " prévues dans le cycle" }, rows.concat([
+    h("p", { class: "glegend" }, [h("span", { class: "cell done", text: "1" }), " faite (n° de séance)  ", h("span", { class: "cell late", text: "!" }), " en retard  ", h("span", { class: "cell todo" }), " à faire"])
+  ]));
+}
 function statusSection(p) {
   const st = paxStatus(p);
   const rows = [];
@@ -1196,6 +1217,7 @@ function statusSection(p) {
   rows.push(["Régularité", st.last14 + " séance" + (st.last14 > 1 ? "s" : "") + " sur les 14 derniers jours"]);
   return h("section", { class: "info" }, [
     h("h2", { text: "Où il en est" }),
+    p.programSentAt ? cycleGrid(st) : null,
     h("dl", { class: "kv" }, rows.map(r => [h("dt", { text: r[0] }), h("dd", { text: r[1] })]).flat()),
     h("p", { class: "todo-line", text: nextAction(p, st) })
   ]);

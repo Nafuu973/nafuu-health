@@ -301,7 +301,18 @@ function paxStatus(p) {
   const cycleOver = start && days >= weeks * 7;
   const last14 = p.sessions.filter(s => daysSince(s.date) !== null && daysSince(s.date) <= 14).length;
   const expected14 = Math.min(perWeek * 2, start ? Math.ceil(Math.min(days, 14) / 7 * perWeek) : perWeek * 2);
-  return { week: week, weeks: weeks, done: done.length, planned: planned, next: next, last: last, end: end, cycleOver: !!cycleOver,
+  // Attendus : rythme prévu de perWeek séances par semaine depuis le début du cycle
+  const expectedNow = start ? Math.min(planned, Math.floor(Math.min(days, weeks * 7) * perWeek / 7)) : 0;
+  const late = start && !cycleOver ? Math.max(0, expectedNow - done.length) : 0;
+  const grid = [];
+  for (let w = 0; w < weeks; w++) {
+    const from = start ? new Date(new Date(start).getTime() + w * 7 * 86400000) : null, to = from ? new Date(from.getTime() + 7 * 86400000) : null;
+    const inWeek = from ? done.filter(s => new Date(s.date) >= from && new Date(s.date) < to) : [];
+    const dayIn = from ? Math.floor((Date.now() - from.getTime()) / 86400000) : -1;
+    const expected = dayIn < 0 ? 0 : dayIn >= 7 ? perWeek : Math.floor(dayIn * perWeek / 7);
+    grid.push({ from: from ? from.toISOString() : null, current: dayIn >= 0 && dayIn < 7, past: dayIn >= 7, sessions: inWeek, expected: expected });
+  }
+  return { week: week, weeks: weeks, perWeek: perWeek, expectedNow: expectedNow, late: late, grid: grid, done: done.length, planned: planned, next: next, last: last, end: end, cycleOver: !!cycleOver,
     last14: last14, expected14: expected14, daysSinceLast: last ? daysSince(last.date) : null };
 }
 function nextAction(p, st) {
@@ -311,6 +322,7 @@ function nextAction(p, st) {
   if (p.programDirty) return "Ton programme modifié n'est pas encore envoyé : envoie-le.";
   if (pend) return pend + " progression" + (pend > 1 ? "s" : "") + " à valider, puis renvoie le programme.";
   if (st.cycleOver) return "Cycle terminé : appuie sur « Créer le cycle suivant » et envoie-lui le test de départ.";
+  if (st.late >= 1) return "Relance-le : " + st.late + " séance" + (st.late > 1 ? "s" : "") + " de retard sur le rythme prévu (" + st.done + " faite" + (st.done > 1 ? "s" : "") + " sur " + st.expectedNow + " attendue" + (st.expectedNow > 1 ? "s" : "") + " à ce jour).";
   if (st.daysSinceLast !== null && st.daysSinceLast > 5) return "Relance-le : " + st.daysSinceLast + " jours sans séance.";
   if (!st.last) return "Rien à envoyer : il a son programme, attends son premier rapport.";
   return "Rien à envoyer : il a ses séances jusqu'au " + frDate(st.end) + ". Attends son prochain rapport.";
