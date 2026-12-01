@@ -290,7 +290,7 @@ function paxStatus(p) {
   const prog = p.program || { cycleWeeks: 4, sessions: [] };
   const nums = Array.from(new Set(prog.sessions.map(s => s.num))).sort((a, b) => a - b);
   const perWeek = nums.length || 3, weeks = prog.cycleWeeks || 4;
-  const start = p.programSentAt || null;
+  const start = p.cycleStartAt || p.programSentAt || null;
   const done = p.sessions.filter(s => !start || s.date >= start).sort((a, b) => (a.date < b.date ? -1 : 1));
   const last = done.length ? done[done.length - 1] : (p.sessions.length ? p.sessions.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).pop() : null);
   const days = start ? Math.max(0, daysSince(start)) : null;

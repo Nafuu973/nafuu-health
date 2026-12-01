@@ -209,7 +209,7 @@ function buildNextCycle(p) {
   const pullN = prog.sessions.reduce((a, s) => a + s.items.filter(i => { const L = ladderOf(i.exId); return L && ["traction", "tirage", "tirageMaison"].includes(L.key) || i.exId === "tractions-omo" || i.exId === "ytw"; }).length, 0);
   if (pullN < pushN) why.push("Équilibre : " + pushN + " exercices de poussée pour " + pullN + " de tirage. Pense à ajouter un tirage pour protéger ses épaules.");
   const lastTest = p.tests.length ? p.tests[p.tests.length - 1].date : null;
-  if (!lastTest || (p.programSentAt && lastTest < p.programSentAt)) why.push("Envoie-lui aussi le test de départ : ses résultats affineront le cycle d'après.");
+  if (!lastTest || ((p.cycleStartAt || p.programSentAt) && lastTest < (p.cycleStartAt || p.programSentAt))) why.push("Envoie-lui aussi le test de départ : ses résultats affineront le cycle d'après.");
   why.unshift(changes.length + " changement" + (changes.length > 1 ? "s" : "") + " d'après son historique (" + p.sessions.length + " séances).");
   const keys = (p.proposals || []).filter(x => x.status === "pending").map(x => x.key);
   return { kind: "cycle", program: prog, reasons: why, changes: changes, keys: keys, createdAt: new Date().toISOString(), forName: p.name };
