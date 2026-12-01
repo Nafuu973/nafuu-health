@@ -311,7 +311,7 @@ function importTestRequest(o) {
 function importProgram(o) {
   if (S.role === "coach") { toast("Ce fichier est un programme pour un pax. Ouvre-le sur son téléphone."); return; }
   const prog = {
-    issuedAt: str(o.issuedAt, 40), message: str(o.message, 1000), deload: !!o.deload, cycleWeeks: Math.max(1, Math.min(52, num(o.cycleWeeks) || 4)),
+    issuedAt: str(o.issuedAt, 40), cycleStart: str(o.cycleStart, 40), message: str(o.message, 1000), deload: !!o.deload, cycleWeeks: Math.max(1, Math.min(52, num(o.cycleWeeks) || 4)),
     warmup: arr(o.warmup, 30).map(x => str(x, 160)), sessions: arr(o.sessions, 40).map(cleanSessionTpl),
     exercises: arr(o.exercises, 300).map(cleanExercise)
   };
@@ -771,8 +771,8 @@ VIEWS.paxHome = function () {
 
 function isDeloadWeek() {
   const pr = S.pax && S.pax.program;
-  if (!pr || !pr.deload || !pr.issuedAt) return false;
-  const d = daysSince(pr.issuedAt), w = pr.cycleWeeks || 4;
+  if (!pr || !pr.deload || !(pr.cycleStart || pr.issuedAt)) return false;
+  const d = daysSince(pr.cycleStart || pr.issuedAt), w = pr.cycleWeeks || 4;
   return d !== null && d >= (w - 1) * 7 && d < w * 7;
 }
 function startSession(tpl) {
@@ -1145,9 +1145,9 @@ function paxAlerts(p) {
   if (p.programDirty) a.push("Programme pas encore envoyé");
   if (p.draft) a.push("Programme proposé d'après le test, à valider");
   if (p.programSentAt && !p.programDirty) {
-    const weeks = (p.program && p.program.cycleWeeks) || 4, dsent = daysSince(p.programSentAt);
+    const weeks = (p.program && p.program.cycleWeeks) || 4, cs = p.cycleStartAt || p.programSentAt, dsent = daysSince(cs);
     const lastT = p.tests.length ? p.tests[p.tests.length - 1].date : null;
-    if (dsent !== null && dsent >= weeks * 7 && (!lastT || lastT < p.programSentAt)) a.push("Cycle de " + weeks + " semaines terminé : envoie-lui le test de départ");
+    if (dsent !== null && dsent >= weeks * 7 && (!lastT || lastT < cs)) a.push("Cycle de " + weeks + " semaines terminé : envoie-lui le test de départ");
   }
   return a;
 }
@@ -1230,6 +1230,7 @@ VIEWS.draft = function (params) {
     h("button", { class: "btn ghost", text: "Ignorer", onclick: () => confirmSheet("Ignorer cette proposition ?", "Le programme actuel reste tel quel.", "Ignorer", () => { if (p.draft.kind) p.suiteIgnoredAt = new Date().toISOString(); p.draft = null; save(); back(); }) }),
     h("button", { class: "btn primary", text: "Valider", onclick: () => {
       p.program = JSON.parse(JSON.stringify(D.program)); p.draft = null; p.programDirty = true;
+      if (D.kind !== "suite") p.newCycle = true;
       if (suite) { (D.keys || []).forEach(k => { const pr = p.proposals.find(x => x.key === k); if (pr) pr.status = "accepted"; p.decided.push(k); }); }
       p.proposals = (p.proposals || []).filter(x => x.status !== "pending");
       save(); toast("Programme remplacé. Vérifie-le puis envoie-le."); stack.pop(); go("programEdit", { id: p.id }, false);
@@ -1241,6 +1242,9 @@ function sendProgram(p) {
   p.program.sessions.forEach(s => s.items.forEach(i => { if (exs[i.exId]) used[i.exId] = exs[i.exId]; }));
   const file = { type: "nafuu-programme", v: 1, issuedAt: new Date().toISOString(), message: (p.messageDraft || "").slice(0, 1000), coach: { name: S.coach.name, phone: S.coach.phone },
     pax: { id: p.id, name: p.name }, cycleWeeks: p.program.cycleWeeks, warmup: p.program.warmup, sessions: p.program.sessions, exercises: Object.values(used), deload: !!p.program.deload };
+  // Le cycle ne repart à zéro que pour un nouveau cycle ; une simple mise à jour garde le début du cycle en cours.
+  if (p.newCycle || !p.cycleStartAt) { p.cycleStartAt = p.newCycle || !p.programSentAt ? file.issuedAt : p.programSentAt; p.newCycle = false; }
+  file.cycleStart = p.cycleStartAt;
   p.programSentAt = file.issuedAt; p.programDirty = false; save();
   sendLink(file, (p.messageDraft ? p.messageDraft.slice(0, 300) + "\n\n" : "") + "Ton programme est prêt. Appuie sur le lien pour l'ouvrir dans Nafuu Health :", p.phone,
     "programme-" + p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".json");

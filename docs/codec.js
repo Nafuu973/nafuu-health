@@ -23,7 +23,7 @@ function packProgram(f) {
   const warm = JSON.stringify(f.warmup) === JSON.stringify(SEED_WARMUP) ? 0 : f.warmup;
   const sessions = f.sessions.map(s => [s.num, s.lieu === "salle" ? 1 : 0, s.title === defaultTitle(s.num, s.lieu) ? 0 : s.title,
     s.items.map(i => i.note ? [code(i.exId), i.sets, i.target, i.note] : [code(i.exId), i.sets, i.target])]);
-  return ["p", 1, f.coach.name, f.coach.phone, f.pax.id, f.pax.name, f.cycleWeeks, toMin(f.issuedAt), warm, sessions, customs, f.message || 0, f.deload ? 1 : 0];
+  return ["p", 1, f.coach.name, f.coach.phone, f.pax.id, f.pax.name, f.cycleWeeks, toMin(f.issuedAt), warm, sessions, customs, f.message || 0, f.deload ? 1 : 0, f.cycleStart ? toMin(f.cycleStart) : 0];
 }
 function unpackProgram(a) {
   const seed = seedById(), customs = (a[10] || []).map(c => { const o = {}; EX_FIELDS.forEach((k, j) => { o[k] = c[j]; }); return o; });
@@ -32,7 +32,7 @@ function unpackProgram(a) {
   const sessions = (a[9] || []).map(s => ({ num: s[0], lieu: s[1] ? "salle" : "maison", title: s[2] || defaultTitle(s[0], s[1] ? "salle" : "maison"),
     items: (s[3] || []).map(i => ({ exId: exOf(i[0]), sets: i[1], target: i[2], note: i[3] || "" })).filter(i => i.exId) }));
   return { type: "nafuu-programme", v: 1, coach: { name: a[2], phone: a[3] }, pax: { id: a[4], name: a[5] }, cycleWeeks: a[6], issuedAt: fromMin(a[7]),
-    warmup: a[8] || SEED_WARMUP, sessions: sessions, exercises: Object.values(used), message: a[11] || "", deload: !!a[12] };
+    warmup: a[8] || SEED_WARMUP, sessions: sessions, exercises: Object.values(used), message: a[11] || "", deload: !!a[12], cycleStart: a[13] ? fromMin(a[13]) : "" };
 }
 
 /* ----- Demande de test ----- */
