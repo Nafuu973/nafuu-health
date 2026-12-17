@@ -173,7 +173,7 @@ function holdTarget(max, floor) { return Math.max(floor || 10, Math.min(60, Math
 
 /* ---------- Programme proposé d'après le test ---------- */
 
-function buildProgramFromTest(test, paxName) {
+function buildProgramFromTest(test, paxName, p) {
   const lib = exMapAll();
   const why = [];
   const item = (exId, sets, target, note) => ({ exId: exId, sets: sets, target: target, note: note || "" });
@@ -269,7 +269,9 @@ function buildProgramFromTest(test, paxName) {
   if (test.values.sante && (test.values.sante.douleur || test.values.sante.blessure)) {
     why.push("Attention : douleur ou blessure déclarée au test (" + [test.values.sante.douleur, test.values.sante.blessure].filter(Boolean).join(", ") + "). Vérifie les exercices concernés avant d'envoyer.");
   }
-  return { program: { cycleWeeks: 4, warmup: SEED_WARMUP.slice(), sessions: sessions }, reasons: why, testId: test.id, createdAt: new Date().toISOString(), forName: paxName || "" };
+  const program = { cycleWeeks: 4, warmup: SEED_WARMUP.slice(), sessions: sessions };
+  adaptProgram(program, paxProfile(p || { tests: [test], pains: [], measures: [] }, test), why, true);
+  return { program: program, reasons: why, testId: test.id, createdAt: new Date().toISOString(), forName: paxName || "" };
 }
 function exMapAll() {
   const m = {};
@@ -289,7 +291,7 @@ function painsOnExercise(p, exName, sinceIso) {
 function paxStatus(p) {
   const prog = p.program || { cycleWeeks: 4, sessions: [] };
   const nums = Array.from(new Set(prog.sessions.map(s => s.num))).sort((a, b) => a - b);
-  const perWeek = nums.length || 3, weeks = prog.cycleWeeks || 4;
+  const perWeek = prog.perWeek || nums.length || 3, weeks = prog.cycleWeeks || 4;
   const start = p.cycleStartAt || p.programSentAt || null;
   const done = p.sessions.filter(s => !start || s.date >= start).sort((a, b) => (a.date < b.date ? -1 : 1));
   const last = done.length ? done[done.length - 1] : (p.sessions.length ? p.sessions.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).pop() : null);
@@ -337,7 +339,9 @@ function relanceFor(p, st) {
 function nextAction(p, st) {
   const pend = (p.proposals || []).filter(x => x.status === "pending").length;
   if (!p.programSentAt && testPending(p)) return daysSince(p.testSentAt) >= 3 ? "Relance-le : test envoyé le " + frDate(p.testSentAt) + ", toujours pas reçu." : "Test envoyé le " + frDate(p.testSentAt) + " : attends ses résultats.";
-  if (!p.programSentAt) return "Envoie-lui son premier programme.";
+  if (!p.programSentAt && !p.connectedAt) return p.invitedAt && daysSince(p.invitedAt) >= 3 ? "App pas encore installée (invité le " + frDate(p.invitedAt) + ") : renvoie-lui l'invitation." : "Attends qu'il installe l'app.";
+  if (!p.programSentAt && !p.tests.length) return "Son app lui propose le test de départ : attends son rapport, ou envoie-lui son programme directement.";
+  if (!p.programSentAt) return "Test reçu : vérifie son programme et envoie-le.";
   if (p.draft) return p.draft.kind === "cycle" ? "Le cycle suivant est prêt : vérifie-le, valide-le puis envoie-le." : p.draft.kind === "suite" ? "Le programme suivant est prêt : vérifie-le, valide-le puis envoie-le." : "Un programme d'après son test est prêt : vérifie-le, valide-le puis envoie-le.";
   if (p.programDirty) return "Ton programme modifié n'est pas encore envoyé : envoie-le.";
   if (pend) return pend + " progression" + (pend > 1 ? "s" : "") + " à valider, puis renvoie le programme.";
@@ -443,3 +447,182 @@ function paxScore(p, st) {
   const pains = (p.pains || []).filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 28).length;
   return { note: note, parts: parts, feeling: fe.length ? Math.round(fe.reduce((a, b) => a + b, 0) / fe.length * 10) / 10 : null, pains: pains, sessions28: recent.length };
 }
+
+/* ---------- Suivi global : étapes et ce qu'il reste ---------- */
+
+function paxSteps(p) {
+  const st = paxStatus(p), testIn = p.tests.length > 0;
+  return [
+    { label: "Invité", ok: !!p.invitedAt || !!p.connectedAt },
+    { label: "App installée", ok: !!p.connectedAt },
+    { label: testIn ? "Test reçu" : p.testSentAt ? "Test demandé" : "Test", ok: testIn, half: !testIn && !!p.testSentAt },
+    { label: p.programSentAt && p.programDirty ? "Modifs à envoyer" : "Programme envoyé", ok: !!p.programSentAt && !p.programDirty, half: !!p.programSentAt && !!p.programDirty },
+    { label: p.programSentAt ? (st.cycleOver ? "Cycle terminé" : "Semaine " + st.week + "/" + st.weeks) : "Cycle", ok: !!p.programSentAt && st.cycleOver, half: !!p.programSentAt && !st.cycleOver }
+  ];
+}
+
+/* Couleur d'état d'un pax : urgent (rouge), todo (à faire), wait (en attente de lui), ok */
+function paxTone(p, st) {
+  st = st || paxStatus(p);
+  const pend = (p.proposals || []).some(x => x.status === "pending");
+  if (st.late >= 2 || relanceFor(p, st) && !/mesure/i.test(relanceFor(p, st).why)) return "urgent";
+  if (!p.programSentAt && !p.connectedAt) return p.invitedAt && daysSince(p.invitedAt) >= 3 ? "urgent" : "wait";
+  if (p.draft || pend || (p.programSentAt && p.programDirty) || (!p.programSentAt && p.tests.length) || st.cycleOver || st.late) return "todo";
+  return p.programSentAt ? "ok" : "wait";
+}
+const TONE_ORDER = { urgent: 0, todo: 1, wait: 2, ok: 3 };
+
+/* Ce qu'il reste au pax dans son cycle : nombre, ordre des prochaines séances et leur contenu */
+function remainingPlan(p, st) {
+  st = st || paxStatus(p);
+  const prog = p.program;
+  if (!prog || !p.programSentAt) return null;
+  const nums = Array.from(new Set(prog.sessions.map(s => s.num))).sort((a, b) => a - b);
+  const left = Math.max(0, st.planned - st.done);
+  const order = [];
+  let n = st.next;
+  for (let i = 0; i < Math.min(left, 12); i++) { order.push(n); n = nums[(nums.indexOf(n) + 1) % nums.length]; }
+  const lib = exMapAll();
+  const next = prog.sessions.filter(s => s.num === st.next).map(s => ({ lieu: s.lieu, title: s.title,
+    items: s.items.map(i => ({ name: lib[i.exId] ? lib[i.exId].name : i.exId, ex: lib[i.exId], sets: i.sets, target: i.target })) }));
+  const daysLeft = st.end ? Math.max(0, Math.ceil((new Date(st.end) - Date.now()) / 86400000)) : null;
+  const deloadFrom = prog.deload && (p.cycleStartAt || p.programSentAt) ? new Date(new Date(p.cycleStartAt || p.programSentAt).getTime() + (st.weeks - 1) * 7 * 86400000).toISOString() : null;
+  return { left: left, order: order, next: next, daysLeft: daysLeft, perWeekNeeded: daysLeft ? Math.round(left / daysLeft * 70) / 10 : null, deloadFrom: deloadFrom };
+}
+
+/* ---------- Profil du pax : âge, sexe, corps, objectif, contraintes ---------- */
+
+const GOALS = {
+  masse: { label: "Prise de muscle", reps: [6, 12], cardio: 0.5, rest: "1 min 30 à 2 min entre les séries", sets: 4 },
+  perte: { label: "Perte de poids", reps: [10, 15], cardio: 1.5, rest: "45 s à 1 min, enchaîne les exercices", sets: 3 },
+  forme: { label: "Remise en forme et santé", reps: [8, 15], cardio: 1, rest: "1 min 30", sets: 3 },
+  force: { label: "Force et street workout", reps: [3, 8], cardio: 0.75, rest: "2 à 3 min sur les exercices principaux", sets: 5 },
+  prepa: { label: "Préparation physique", reps: [5, 10], cardio: 1.25, rest: "1 min 30", sets: 4 }
+};
+const GOAL_WORDS = [
+  ["force", /force|street|traction|calisth|muscle.?up|front.?lever|planche de face|handstand|poirier/i],
+  ["masse", /masse|muscl|grossir|prendre du poids|volume|gonfler|hypertroph|carrure|pecs|biceps/i],
+  ["perte", /perdre|maigr|perte|minci|sécher|secher|sèche|ventre|graisse|gras|kilos|silhouette/i],
+  ["prepa", /prépa|prepa|concours|militaire|armée|pompier|police|gendarm|match|compét|trail|marathon|semi|course à pied|endurance/i],
+  ["forme", /forme|santé|sante|dos|mobilit|souplesse|bien.?être|énergie|energie|tonus|bouger|posture/i]
+];
+const ZONE_WORDS = [
+  ["Genou gauche", /genou/i], ["Épaule gauche", /épaule|epaule/i], ["Bas du dos", /dos|lombai|hernie|sciatique|lumbago/i],
+  ["Poignet gauche", /poignet/i], ["Coude gauche", /coude/i], ["Cheville gauche", /cheville|entorse/i], ["Hanche gauche", /hanche/i]
+];
+const RISKY = new Set(["pistol", "nordic", "pompes-poirier", "pompes-archer", "tractions-archer", "rowing-archer", "orteils-barre", "pompes-claquees", "squat-saute", "burpees"]);
+const JUMPS = { "saut-vertical": "step-up", "saut-longueur": "step-up", "box-jump": "step-up", "squat-saute": "squat-tempo", "pompes-claquees": "pompes-tempo", "burpees": "bear-crawl" };
+
+function ageFrom(birth) {
+  const b = Date.parse(birth || ""); if (isNaN(b)) return null;
+  const a = Math.floor((Date.now() - b) / (365.25 * 86400000)); return a > 5 && a < 100 ? a : null;
+}
+function goalFromText(t) { for (const [k, re] of GOAL_WORDS) if (re.test(t || "")) return k; return null; }
+
+/* Tout ce que l'app sait du pax, d'où ça vient, et les précautions qui en découlent. */
+function paxProfile(p, test) {
+  const t = test || (p.tests || []).filter(x => !x.blocked).slice(-1)[0] || null, v = (t && t.values) || {};
+  const ov = p.coachProfile || {}, mes = v.mesures || {}, fin = v.fin || {}, sante = v.sante || {};
+  const lm = typeof lastMeasure === "function" ? lastMeasure(p) : null;
+  const num = x => (typeof x === "number" && x > 0 ? x : null);
+  const age = ageFrom(ov.birth || (p.profile && p.profile.birth));
+  const sex = ov.sex || (mes.sexe === "Femme" ? "F" : mes.sexe === "Homme" ? "H" : null);
+  const height = num(mes.taille), weight = num(lm && lm.poids) || num(mes.poids), waist = num(lm && lm.tour) || num(mes.tour);
+  const bmi = height && weight ? Math.round(weight / Math.pow(height / 100, 2) * 10) / 10 : null;
+  const whtr = height && waist ? Math.round(waist / height * 100) / 100 : null;
+  // Objectif : choix du coach, puis réponse du pax, puis ses mots, puis son corps.
+  let goal = ov.goal || null, goalFrom = goal ? "choisi par toi" : "";
+  const asked = Object.keys(GOALS).find(k => GOALS[k].label === fin.objectif);
+  if (!goal && asked) { goal = asked; goalFrom = "réponse au test"; }
+  if (!goal && goalFromText(fin.priorite)) { goal = goalFromText(fin.priorite); goalFrom = "d'après « " + String(fin.priorite).slice(0, 60) + " »"; }
+  if (!goal) {
+    if ((bmi && bmi >= 28) || (whtr && whtr >= 0.55)) { goal = "perte"; goalFrom = "déduit : IMC " + (bmi || "?") + (whtr ? ", tour de taille / taille " + whtr : ""); }
+    else if (bmi && bmi < 20 && (age === null || age < 40)) { goal = "masse"; goalFrom = "déduit : IMC " + bmi; }
+    else { goal = "forme"; goalFrom = t ? "par défaut" : "par défaut, pas de test"; }
+  }
+  const sessions = Math.max(2, Math.min(5, Math.round(ov.sessions || num(fin.seances) || 3)));
+  const zones = new Set(ov.protect || []);
+  [sante.douleur, sante.blessure, fin.gene].forEach(txt => { if (txt && !/^\s*(aucune?|rien|non|ras|néant)\s*$/i.test(txt)) ZONE_WORDS.forEach(([z, re]) => { if (re.test(txt)) zones.add(z); }); });
+  (p.pains || []).filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 30 && x.intensity >= 4).forEach(x => zones.add(x.zone.replace("droit", "gauche").replace("droite", "gauche")));
+  const senior = age !== null && age >= 50, heavy = bmi !== null && bmi >= 30;
+  const kneeOrAnkle = [...zones].some(z => /Genou|Cheville|Hanche/.test(z));
+  const noJump = !!ov.noJump || senior || heavy || kneeOrAnkle || zones.has("Bas du dos");
+  const cautions = [];
+  if (senior) cautions.push(age + " ans : pas de sauts, exercices les plus exigeants évités, progression plus douce, équilibre à chaque séance jambes");
+  else if (age !== null && age >= 40) cautions.push(age + " ans : progression d'une répétition à la fois");
+  if (heavy) cautions.push("IMC " + bmi + " : pas de sauts pour protéger les articulations");
+  if (kneeOrAnkle && !senior) cautions.push("Genou, cheville ou hanche à protéger : pas de sauts");
+  if (zones.size) cautions.push("Zones à protéger : " + [...zones].map(z => z.replace(" gauche", "")).join(", ") + " : version plus facile sur les exercices qui les chargent");
+  if (sante.traitement) cautions.push("Traitement déclaré : " + sante.traitement + ". Vérifie avec lui avant d'augmenter.");
+  if (num(sante.sommeil) !== null && sante.sommeil < 6) cautions.push("Sommeil court (" + sante.sommeil + " h) : récupération à surveiller");
+  return { age, sex, height, weight, waist, bmi, whtr, restHr: num(mes.pouls), goal, goalFrom, sessions, materiel: fin.materiel || "", zones: [...zones],
+    senior, heavy, noJump, cautions, hasTest: !!t, gentle: age !== null && age >= 40, cap: GOALS[goal].reps[1] };
+}
+
+/* Adapte un programme au profil. fromTest : on règle aussi séries et répétitions sur l'objectif.
+   Sinon (cycle suivant), seulement la sécurité : sauts, exercices risqués, zones à protéger. */
+function adaptProgram(prog, prof, why, fromTest) {
+  const lib = exMapAll(), G = GOALS[prof.goal], name = id => (lib[id] ? lib[id].name : id);
+  const familiesHurt = new Set();
+  prof.zones.forEach(z => (PAIN_PATTERNS[z] || []).forEach(f => familiesHurt.add(f)));
+  const kneeHurt = prof.zones.some(z => /Genou|Cheville|Hanche/.test(z));
+  const swaps = [], dropped = [];
+  prog.sessions.forEach(s => {
+    const keep = [];
+    s.items.forEach(it => {
+      const before = it.exId;
+      if (prof.noJump && JUMPS[it.exId]) {
+        // Genou, cheville ou hanche : on retire les sauts. Sinon : version sans impact.
+        if (kneeHurt || !lib[JUMPS[it.exId]]) { dropped.push(name(before)); return; }
+        it.exId = JUMPS[it.exId]; it.target = 10; it.note = "Remplace les sauts : monte lentement, sans élan";
+      }
+      let guard = 0;
+      while (prof.senior && RISKY.has(it.exId) && guard++ < 4) { const e = ladderStep(it.exId, -1, s.lieu, lib); if (!e) break; it.exId = e.id; }
+      const L = ladderOf(it.exId);
+      if (L && familiesHurt.has(L.key) && !it.protected) { const e = ladderStep(it.exId, -1, s.lieu, lib); if (e) it.exId = e.id; it.protected = true; it.note = (it.note ? it.note + ". " : "") + "Zone à protéger : amplitude sans douleur"; }
+      // Pas deux fois le même exercice dans une séance
+      if (keep.some(k => k.exId === it.exId)) {
+        const alt = typeof nextVariant === "function" ? nextVariant(it.exId, s.lieu, lib, new Set(keep.map(k => k.exId))) : null;
+        if (alt) it.exId = alt.id; else { dropped.push(name(before)); return; }
+      }
+      if (it.exId !== before) swaps.push(name(before) + " → " + name(it.exId));
+      keep.push(it);
+    });
+    s.items = keep;
+    // Équilibre à chaque séance jambes après 50 ans
+    if (prof.senior && /Jambes/.test(s.title || "") && !s.items.some(i => /equilibre|mini-squat-yf/.test(i.exId)) && lib["equilibre-yf"]) s.items.push({ exId: "equilibre-yf", sets: 3, target: 20, note: "" });
+  });
+  if (swaps.length) why.push("Profil : " + swaps.length + " exercice" + (swaps.length > 1 ? "s adaptés" : " adapté") + " par sécurité (" + swaps.slice(0, 6).join(", ") + (swaps.length > 6 ? "…" : "") + ").");
+  if (dropped.length) why.push("Profil : retiré par sécurité : " + Array.from(new Set(dropped)).join(", ") + ".");
+  if (fromTest) {
+    const ups = [];
+    prog.sessions.forEach(s => s.items.forEach((it, idx) => {
+      let e = lib[it.exId]; if (!e || NO_PROGRESSION.has(it.exId) || POWER.has(it.exId)) return;
+      if (e.unit === "m") { it.sets = Math.max(3, Math.round(it.sets * G.cardio)); return; }
+      if (e.unit !== "reps") return;
+      const L = ladderOf(it.exId), main = !!L && MAIN_LADDERS.has(L.key);
+      const hi = Math.min(G.reps[1], repCap(prof, it.exId)), lo = main ? G.reps[0] : Math.min(Math.max(G.reps[0], 8), hi);
+      // Trop facile pour la fourchette de l'objectif : version plus dure. Trop dur : version plus facile.
+      if (it.target > hi) { const h2 = ladderStep(it.exId, 1, s.lieu, lib); if (h2 && !(prof.senior && RISKY.has(h2.id)) && !s.items.some(k => k.exId === h2.id)) { ups.push(name(it.exId) + " → " + h2.name); it.exId = h2.id; it.target = Math.max(lo, restartReps(prof)); } else it.target = hi; }
+      else if (it.target < lo && prof.goal !== "force") { const e2 = ladderStep(it.exId, -1, s.lieu, lib); if (e2 && !s.items.some(k => k.exId === e2.id)) { it.exId = e2.id; it.target = lo; } }
+      if (idx < 2) it.sets = prof.senior ? Math.min(G.sets, 3) : G.sets;
+    }));
+    if (ups.length) why.push("Objectif : version plus dure pour rester dans la fourchette (" + ups.join(", ") + ").");
+    prog.goal = prof.goal;
+    why.unshift("Objectif : " + G.label.toLowerCase() + " (" + prof.goalFrom + "). Répétitions entre " + G.reps[0] + " et " + G.reps[1] + ", repos " + G.rest + (G.cardio !== 1 ? ", cardio " + (G.cardio > 1 ? "augmenté" : "réduit") : "") + ".");
+    prog.perWeek = prof.sessions;
+    prog.cycleWeeks = prof.sessions <= 2 ? 6 : 4;
+    why.push(prof.sessions + " séances par semaine" + (prof.sessions <= 2 ? " : cycle de 6 semaines pour garder 12 séances" : "") + ".");
+  }
+  prof.cautions.forEach(c => why.push("Précaution : " + c + "."));
+  return prog;
+}
+
+const MAIN_LADDERS = new Set(["poussee", "verticale", "dips", "tirage", "tirageMaison", "traction", "squat", "pont", "ischios"]);
+/* Plafond de répétitions avant de passer à la version plus dure, selon l'objectif. */
+function repCap(prof, exId) {
+  const L = ladderOf(exId), main = !!L && MAIN_LADDERS.has(L.key);
+  return { force: main ? 8 : 12, prepa: main ? 10 : 12, masse: 12, perte: 15, forme: 15 }[prof.goal] || 12;
+}
+/* Répétitions de départ sur une version plus dure. */
+function restartReps(prof) { return { force: 5, masse: 6, prepa: 6, perte: 8, forme: 8 }[prof.goal] || 6; }

@@ -155,6 +155,7 @@ function buildNextCycle(p) {
   const hurt = new Set(), hurtZones = new Set();
   (p.pains || []).filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 21).forEach(x => { (PAIN_PATTERNS[x.zone] || []).forEach(k => hurt.add(k)); hurtZones.add(x.zone.toLowerCase()); });
   const lowAdh = st.expected14 >= 3 && st.last14 < st.expected14 / 2;
+  const prof = paxProfile(p);
   const name = id => (lib[id] ? lib[id].name : id);
   const label = it => name(it.exId) + " " + it.sets + " × " + it.target;
 
@@ -179,7 +180,7 @@ function buildNextCycle(p) {
       const got = Math.max(it.target, last.minDone);
       const tooHard = (last.maxEff !== null && last.maxEff >= 9) || !last.allDone;
       const plateau = hist.length >= 3 && last.avg <= hist[hist.length - 3].avg;
-      if (strong && !lowAdh && (ex.unit === "reps" ? got >= 10 : ex.unit === "s" && got >= 40)) {
+      if (strong && !lowAdh && (ex.unit === "reps" ? got >= repCap(prof, it.exId) - 2 : ex.unit === "s" && got >= 40)) {
         const e = ladderStep(it.exId, 1, s.lieu, lib);
         if (e && !taken.has(e.id)) { const was = it.target; swap(it, e, startTarget(e, it.target)); return push("Séries propres à " + got + (got > was ? " (prévu " + was + ")" : "") + ", effort " + last.maxEff + " : niveau suivant."); }
       }
@@ -195,7 +196,7 @@ function buildNextCycle(p) {
         }
       }
       if (strong && !lowAdh && ex.unit === "reps") {
-        const cap = typeof POWER !== "undefined" && POWER.has(it.exId) ? 6 : 12;
+        const cap = typeof POWER !== "undefined" && POWER.has(it.exId) ? 6 : repCap(prof, it.exId);
         const was2 = it.target;
         if (was2 < cap) { it.target = Math.min(cap, got + 1); return push(got > was2 ? "Il en a fait " + got + " au lieu de " + was2 + ", effort " + last.maxEff + " : on part du réel." : "Séries propres, effort " + last.maxEff + " : une répétition de plus."); }
       }
@@ -215,5 +216,6 @@ function buildNextCycle(p) {
   if (!lastTest || ((p.cycleStartAt || p.programSentAt) && lastTest < (p.cycleStartAt || p.programSentAt))) why.push("Envoie-lui aussi le test de départ : ses résultats affineront le cycle d'après.");
   why.unshift(changes.length + " changement" + (changes.length > 1 ? "s" : "") + " d'après son historique (" + p.sessions.length + " séances).");
   const keys = (p.proposals || []).filter(x => x.status === "pending").map(x => x.key);
+  adaptProgram(prog, prof, why, false);
   return { kind: "cycle", program: prog, reasons: why, changes: changes, keys: keys, createdAt: new Date().toISOString(), forName: p.name };
 }

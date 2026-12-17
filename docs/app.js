@@ -353,7 +353,7 @@ function importReport(o) {
   p.unseen = true;
   computeProposals(p);
   const lt = p.tests.filter(t => !t.blocked).sort((a, b) => (a.date < b.date ? -1 : 1)).pop();
-  if (lt && p.draftFromTestId !== lt.id) { p.draft = buildProgramFromTest(lt, p.name); p.draftFromTestId = lt.id; }
+  if (lt && p.draftFromTestId !== lt.id) { p.draft = buildProgramFromTest(lt, p.name, p); p.draftFromTestId = lt.id; }
   else if (!p.draft || p.draft.kind === "suite") { p.draft = paxStatus(p).cycleOver ? buildNextCycle(p) : buildNextProgram(p); }
   save(); toast((forced ? "Test ajouté à " : "Rapport de ") + p.name + (forced ? "." : " importé."));
   stack = []; go("coachHome"); go("coachPax", { id: p.id });
@@ -409,6 +409,7 @@ function defaultProgram() {
 
 /* ---------- Progression ---------- */
 
+function item0Sets(it) { const v = it.sets.filter(x => x.done).map(x => x.value || 0); return v.length ? v : [0]; }
 function evalItem(it) {
   if (!it || !it.sets.length) return null;
   const sets = it.sets;
@@ -427,7 +428,7 @@ function evalItem(it) {
 const NO_PROGRESSION = new Set(["open-book", "anges-mur", "genou-mur", "fente-psoas", "squat-bras-assiste"]);
 const POWER = new Set(["saut-vertical", "saut-longueur", "box-jump"]);
 function computeProposals(p) {
-  const exs = coachEx();
+  const exs = coachEx(), prof = paxProfile(p), RS = restartReps(prof);
   const decided = new Set(p.decided || []);
   p.proposals = (p.proposals || []).filter(x => x.status !== "pending");
   p.program.sessions.forEach(s => {
@@ -456,6 +457,16 @@ function computeProposals(p) {
         else p.proposals.push(Object.assign(base, { kind: "target", to: { sets: Math.max(1, item.sets - 1), target: item.target }, reason: "Douleur signalée sur cet exercice (" + z + "). Une série de moins en attendant d'en parler avec lui." }));
         return;
       }
+      // Échec net : moins de la moitié de l'objectif sur ses séries (ou 0, pas fait).
+      if (ex.unit !== "m" && r1.enough && r1.minDone * 2 < item.target && r1.minDone * 2 < done[0].it.target && item.target > 0) {
+        const max = Math.max.apply(null, item0Sets(done[0].it));
+        const why = (max === 0 ? "0 sur toutes les séries : trop dur pour l'instant, ou pas fait. Vérifie avec lui." : "Il a fait " + max + " au mieux pour " + item.target + " prévus.");
+        if (max * 2 >= item.target) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: max }, reason: why + " On garde l'exercice, objectif à son meilleur niveau." }));
+        else if (easierEx) p.proposals.push(Object.assign(base, { kind: "easier", newExId: easierEx.id, newName: easierEx.name, to: { sets: item.sets, target: easierEx.unit === "s" ? 20 : 8 }, reason: why + " Version plus facile." }));
+        else if (ex.easier) p.proposals.push(Object.assign(base, { kind: "easier", newName: ex.easier, to: { sets: item.sets, target: 8 }, reason: why + " Version plus facile." }));
+        else if (max > 0) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: max }, reason: why + " On part de ce qu'il fait." }));
+        return;
+      }
       if (r1.maxEff !== null && r1.maxEff >= 9 && r2 && r2.maxEff !== null && r2.maxEff >= 9) {
         if (easierEx) p.proposals.push(Object.assign(base, { kind: "easier", newExId: easierEx.id, newName: easierEx.name, to: { sets: item.sets, target: item.target }, reason: "Effort de 9 ou plus sur les deux dernières séances." }));
         else if (ex.easier) p.proposals.push(Object.assign(base, { kind: "easier", newName: ex.easier, to: { sets: item.sets, target: item.target }, reason: "Effort de 9 ou plus sur les deux dernières séances." }));
@@ -467,16 +478,16 @@ function computeProposals(p) {
       const got = Math.max(item.target, r1.minDone), over = got > item.target;
       const why = over ? "Prévu " + item.target + ", il en a fait " + got + " minimum, effort " + r1.maxEff + "." + miss : "Toutes les séries propres à " + item.target + ", effort " + r1.maxEff + "." + miss;
       if (ex.unit === "reps") {
-        const cap = POWER.has(item.exId) ? 6 : 12;
-        if (got >= 12 && !POWER.has(item.exId) && harderEx) p.proposals.push(Object.assign(base, { kind: "harder", newExId: harderEx.id, newName: harderEx.name, to: { sets: item.sets, target: harderEx.unit === "s" ? 20 : 6 }, reason: why }));
-        else if (got >= 12 && !POWER.has(item.exId) && ex.harder) p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.harder, to: { sets: item.sets, target: 6 }, reason: why }));
-        else if (got >= 12 && !POWER.has(item.exId) && /avec lest$/.test(ex.name)) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: got + 1 }, reason: why + " Avec lest : on monte doucement, ou tu charges plus le sac." }));
-        else if (got >= 12 && !POWER.has(item.exId)) {
+        const cap = POWER.has(item.exId) ? 6 : repCap(prof, item.exId);
+        if (got >= cap && !POWER.has(item.exId) && harderEx) p.proposals.push(Object.assign(base, { kind: "harder", newExId: harderEx.id, newName: harderEx.name, to: { sets: item.sets, target: harderEx.unit === "s" ? 20 : RS }, reason: why + (cap !== 12 ? " Plafond de " + cap + " pour l'objectif " + GOALS[prof.goal].label.toLowerCase() + "." : "") }));
+        else if (got >= cap && !POWER.has(item.exId) && ex.harder) p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.harder, to: { sets: item.sets, target: RS }, reason: why }));
+        else if (got >= cap && !POWER.has(item.exId) && /avec lest$/.test(ex.name)) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: got + 1 }, reason: why + " Avec lest : on monte doucement, ou tu charges plus le sac." }));
+        else if (got >= cap && !POWER.has(item.exId)) {
           // Dernier niveau de l'échelle : une série de plus, puis du lest.
-          if (item.sets < 5) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets + 1, target: 12 }, reason: why + " Dernier niveau : une série de plus." }));
+          if (item.sets < 5) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets + 1, target: cap }, reason: why + " Dernier niveau : une série de plus." }));
           else p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.name + ", avec lest", to: { sets: 4, target: 8 }, reason: why + " Dernier niveau et 5 séries : on ajoute du lest (sac à dos chargé)." }));
         } else {
-          const inc = r1.maxEff <= 5 ? 2 : 1;
+          const inc = r1.maxEff <= 5 && !prof.gentle ? 2 : 1;
           const nt = Math.min(cap, got + inc);
           if (nt > item.target) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: nt }, reason: why }));
         }
@@ -754,6 +765,14 @@ VIEWS.paxHome = function () {
       h("div", { class: "lieux" }, opts.map(s => h("button", { class: "btn lieu", onclick: () => startSession(s) }, [
         h("span", { class: "l-name", text: s.lieu === "salle" ? "Salle" : "Maison" }), h("span", { class: "l-sub", text: s.title })
       ])))
+    ]));
+  }
+  if (!P.testRequest && !P.tests.length && !P.current) {
+    kids.unshift(h("section", { class: "next" }, [
+      h("p", { class: "next-k", text: "Pour commencer" }),
+      h("p", { class: "next-n", text: "Test de départ" }),
+      h("p", { text: "Il sert à " + (P.coach && P.coach.name ? P.coach.name : "ton coach") + " pour régler ton programme à ton niveau. Fais-le, puis envoie-lui ton rapport." }),
+      h("button", { class: "btn primary big", text: P.testDraft ? "Reprendre le test" : "Faire le test", onclick: () => go("test") })
     ]));
   }
   if (P.testRequest) {
@@ -1199,9 +1218,68 @@ function measureTrend(p) {
   out.push("Dernière mesure il y a " + daysSince(lm.date) + " jours" + (daysSince(lm.date) >= 30 ? " : demande-lui de se remesurer." : "."));
   return h("p", { class: "hint", text: out.join(". ") });
 }
+function stepsLine(p) {
+  return h("ol", { class: "jalons", "aria-label": "Étapes" }, paxSteps(p).map(s => h("li", { class: "jalon" + (s.ok ? " ok" : s.half ? " now" : ""), text: (s.ok ? "✓ " : "") + s.label })));
+}
+function nextSessionBlock(plan) {
+  return plan.next.map(s => h("div", { class: "nsess" }, [
+    h("p", { class: "nsess-h", text: (s.lieu === "salle" ? "Salle" : "Maison") + (s.title ? ", " + s.title : "") }),
+    h("ul", { class: "list" }, s.items.map(i => h("li", { text: i.name + " : " + fmtTarget(i, i.ex) })))
+  ]));
+}
+function remainingSection(p) {
+  const st = paxStatus(p), plan = remainingPlan(p, st);
+  if (!plan) return h("section", { class: "info" }, [h("h2", { text: "Ce qu'il lui reste" }),
+    h("p", { class: "hint", text: !p.connectedAt ? "Rien pour l'instant : il doit d'abord installer l'app avec ton invitation. Son app lui proposera ensuite le test de départ." : p.programDirty || p.draft ? "Son programme est prêt chez toi mais pas encore envoyé : il n'a rien à faire pour l'instant." : p.tests.length ? "Test reçu : prépare et envoie-lui son programme." : "Pas encore de programme. Son app lui propose déjà le test de départ dès l'installation." })]);
+  if (st.cycleOver || !plan.left) return h("section", { class: "info" }, [h("h2", { text: "Ce qu'il lui reste" }), h("p", { text: "Cycle terminé : plus de séance prévue. Crée le cycle suivant." })]);
+  return h("section", { class: "info" }, [
+    h("h2", { text: "Ce qu'il lui reste" }),
+    h("dl", { class: "kv" }, [
+      h("dt", { text: "Séances" }), h("dd", { text: plan.left + " sur " + st.planned + (plan.daysLeft !== null ? ", en " + plan.daysLeft + " jour" + (plan.daysLeft > 1 ? "s" : "") + " (jusqu'au " + frDate(st.end) + ")" : "") }),
+      h("dt", { text: "Ordre" }), h("dd", { text: plan.order.map(n => "S" + n).join(", ") + (plan.left > plan.order.length ? "…" : "") }),
+      plan.perWeekNeeded !== null ? h("dt", { text: "Rythme à tenir" }) : null,
+      plan.perWeekNeeded !== null ? h("dd", { class: plan.perWeekNeeded > st.perWeek + 0.5 ? "bad" : "", text: plan.perWeekNeeded > st.perWeek + 0.5
+        ? "Il faudrait " + String(plan.perWeekNeeded).replace(".", ",") + " séances par semaine pour tout finir (prévu " + st.perWeek + "). Il en fera environ " + Math.round(plan.daysLeft / 7 * st.perWeek) + " d'ici la fin : le cycle suivant repartira de ses derniers résultats, pas besoin de rattraper."
+        : String(plan.perWeekNeeded).replace(".", ",") + " séances par semaine (prévu " + st.perWeek + ")" }) : null,
+      plan.deloadFrom ? h("dt", { text: "Semaine allégée" }) : null,
+      plan.deloadFrom ? h("dd", { text: "À partir du " + frDate(plan.deloadFrom) + ", une série de moins partout" }) : null
+    ]),
+    h("h3", { text: "Prochaine séance : séance " + st.next }),
+    h("div", { class: "nsess-row" }, nextSessionBlock(plan))
+  ]);
+}
+VIEWS.overview = function () {
+  const C = S.coach;
+  const rows = C.pax.map(p => ({ p: p, st: paxStatus(p), al: paxAlerts(p), r: relanceFor(p) }))
+    .sort((a, b) => (b.st.late - a.st.late) || (b.al.length - a.al.length));
+  const active = rows.filter(x => x.p.programSentAt && !x.st.cycleOver).length;
+  const late = rows.reduce((a, x) => a + x.st.late, 0);
+  const waitTest = rows.filter(x => testPending(x.p)).length;
+  const todo = rows.filter(x => !/^Rien à envoyer|attends ses résultats/.test(nextAction(x.p, x.st))).length;
+  const tile = (n, l, bad) => h("div", { class: "tile" + (bad && n ? " bad" : "") }, [h("span", { class: "tile-n", text: String(n) }), h("span", { class: "tile-l", text: l })]);
+  return screen("Suivi global", C.pax.length + " pax", [
+    h("div", { class: "tiles" }, [tile(active, "en cycle"), tile(late, "séances de retard", true), tile(waitTest, "tests attendus"), tile(todo, "actions pour toi", true)]),
+    ...rows.map(x => {
+      const p = x.p, st = x.st, plan = remainingPlan(p, st);
+      return h("section", { class: "info ov" }, [
+        h("div", { class: "ov-h" }, [h("h2", { text: p.name }), h("button", { class: "btn ghost small", text: "Fiche", onclick: () => go("coachPax", { id: p.id }) })]),
+        stepsLine(p),
+        h("dl", { class: "kv" }, [
+          p.programSentAt ? h("dt", { text: "Séances" }) : null,
+          p.programSentAt ? h("dd", { class: st.late ? "bad" : "", text: st.done + " faites sur " + st.planned + (st.late ? ", " + st.late + " de retard" : ", à jour") }) : null,
+          plan && plan.left && !st.cycleOver ? h("dt", { text: "Reste" }) : null,
+          plan && plan.left && !st.cycleOver ? h("dd", { text: plan.left + " séance" + (plan.left > 1 ? "s" : "") + " d'ici le " + dayMonth(st.end) + ", prochaine : S" + st.next + " (" + plan.next.map(s => (s.lieu === "salle" ? "salle " : "maison ") + s.items.length + " exos").join(" ou ") + ")" }) : null,
+          h("dt", { text: "Dernier rapport" }), h("dd", { text: p.lastReportAt ? dayMonth(p.lastReportAt) + " (il y a " + daysSince(p.lastReportAt) + " j)" : "aucun" }),
+          h("dt", { text: "À faire" }), h("dd", { class: "todo-line", text: nextAction(p, st) })
+        ]),
+        x.r && p.phone ? h("button", { class: "btn ghost small", text: "Relancer sur WhatsApp", onclick: () => { p.relancedAt = new Date().toISOString(); save(); openWhatsApp(p.phone, x.r.text); } }) : null
+      ]);
+    })
+  ]);
+};
 VIEWS.coachHome = function () {
   const C = S.coach;
-  const sorted = C.pax.slice().sort((a, b) => paxAlerts(b).length - paxAlerts(a).length);
+  const sorted = C.pax.slice().sort((a, b) => TONE_ORDER[paxTone(a)] - TONE_ORDER[paxTone(b)] || a.name.localeCompare(b.name));
   const hasData = C.pax.some(p => p.sessions.length || p.tests.length), dsb = daysSince(C.lastBackupAt);
   return screen("Tes pax", C.name, [
     hasData && (dsb === null || dsb >= 7) ? h("section", { class: "alerts" }, [
@@ -1209,15 +1287,23 @@ VIEWS.coachHome = function () {
       h("button", { class: "btn ghost", text: "Sauvegarder maintenant", onclick: coachBackup })
     ]) : null,
     h("div", { class: "row" }, [
-      h("button", { class: "btn primary", text: "Ajouter un pax", onclick: () => go("coachAddPax") }),
+      C.pax.length ? h("button", { class: "btn primary", text: "Suivi global", onclick: () => go("overview") }) : null,
+      h("button", { class: C.pax.length ? "btn ghost" : "btn primary", text: "Ajouter un pax", onclick: () => go("coachAddPax") }),
       h("button", { class: "btn ghost", text: "Importer un rapport", onclick: () => go("paste", { title: "Importer un rapport", lead: "Dans WhatsApp, reste appuyé sur le message de ton pax, copie-le, puis colle-le ici." }) })
     ]),
     sorted.length ? h("nav", { class: "menu" }, sorted.map(p => {
-      const al = paxAlerts(p);
-      const st = paxStatus(p);
-      const line = (p.programSentAt ? "Semaine " + st.week + "/" + st.weeks + ", " + st.done + "/" + st.planned + " séances. " : "") + nextAction(p, st);
-      return navRow(p.name, line, () => go("coachPax", { id: p.id }), p.unseen ? "Nouveau" : (al.length ? String(al.length) : null));
+      const st = paxStatus(p), t = paxTone(p, st);
+      return h("button", { class: "nav-row pax-row", onclick: () => go("coachPax", { id: p.id }) }, [
+        h("span", { class: "dot dot-" + t, "aria-label": { urgent: "Urgent", todo: "À faire", wait: "En attente", ok: "En ordre" }[t] }),
+        h("span", { class: "nr-main" }, [
+          h("span", { class: "nr-label", text: p.name }),
+          p.programSentAt ? h("span", { class: "nr-meta", text: (st.cycleOver ? "Cycle terminé" : "Semaine " + st.week + "/" + st.weeks) + ", " + st.done + "/" + st.planned + " séances" + (st.late ? ", " + st.late + " de retard" : "") }) : null,
+          h("span", { class: "nr-sub", text: nextAction(p, st) })
+        ]),
+        p.unseen ? h("span", { class: "badge", text: "Nouveau" }) : null
+      ]);
     })) : h("p", { text: "Aucun pax pour l'instant. Ajoute ton premier pax, puis envoie-lui son programme." }),
+    sorted.length ? h("p", { class: "glegend" }, [h("span", { class: "dot dot-urgent" }), " urgent  ", h("span", { class: "dot dot-todo" }), " à faire  ", h("span", { class: "dot dot-wait" }), " en attente de lui  ", h("span", { class: "dot dot-ok" }), " en ordre"]) : null,
     h("nav", { class: "menu" }, [
       navRow("Bibliothèque d'exercices", C.exercises.length + " exercices", () => go("library")),
       navRow("Réglages", "Profil, sauvegarde, effacement", () => go("coachSettings")),
@@ -1316,7 +1402,7 @@ function statusSection(p) {
     h("h2", { text: "Où il en est" }),
     p.programSentAt ? cycleGrid(st) : null,
     h("dl", { class: "kv" }, rows.map(r => [h("dt", { text: r[0] }), h("dd", { text: r[1] })]).flat()),
-    h("p", { class: "todo-line", text: nextAction(p, st) })
+    null
   ]);
 }
 function sendTest(p) {
@@ -1357,6 +1443,9 @@ VIEWS.draft = function (params) {
   ] });
 };
 function sendProgram(p) {
+  if (!p.tests.length && !p.programSentAt && !p.sendGeneric) {
+    return confirmSheet("Envoyer sans test ?", "Tu n'as pas reçu son test de départ : ce programme est le programme de base, pas adapté à son âge, son corps ni son objectif. Attends son test si tu peux.", "Envoyer quand même", () => { p.sendGeneric = true; sendProgram(p); p.sendGeneric = false; save(); });
+  }
   const exs = coachEx(), used = {};
   p.program.sessions.forEach(s => s.items.forEach(i => { if (exs[i.exId]) used[i.exId] = exs[i.exId]; }));
   const file = { type: "nafuu-programme", v: 1, issuedAt: new Date().toISOString(), message: (p.messageDraft || "").slice(0, 1000), coach: { name: S.coach.name, phone: S.coach.phone },
@@ -1369,6 +1458,74 @@ function sendProgram(p) {
     "programme-" + p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".json");
 }
 
+const PAX_TABS = [["suivi", "Suivi"], ["programme", "Programme"], ["historique", "Historique"], ["profil", "Profil"]];
+const paxTab = {};
+/* La seule chose à faire maintenant pour ce pax, avec le bouton qui la fait. */
+function actionCard(p, st, setTab) {
+  const pend = (p.proposals || []).filter(x => x.status === "pending").length, r = relanceFor(p, st);
+  let tone = "todo", btn = null;
+  const B = (text, fn) => h("button", { class: "btn primary", text: text, onclick: fn });
+  const relance = () => { p.relancedAt = new Date().toISOString(); save(); openWhatsApp(p.phone, r.text); };
+  if (!p.programSentAt && !p.connectedAt) { tone = p.invitedAt && daysSince(p.invitedAt) >= 3 ? "urgent" : "wait"; btn = B(p.invitedAt ? "Renvoyer l'invitation" : "Inviter sur WhatsApp", () => sendInvite(p)); }
+  else if (p.draft) btn = B("Voir et valider le programme proposé", () => go("draft", { id: p.id }));
+  else if (pend) btn = B("Valider les progressions (" + pend + ")", () => setTab("programme"));
+  else if (p.programSentAt && p.programDirty) btn = B("Envoyer le programme", () => sendProgram(p));
+  else if (!p.programSentAt && p.tests.length) btn = B("Vérifier et envoyer son programme", () => setTab("programme"));
+  else if (st.cycleOver) btn = B("Créer le cycle suivant", () => { p.draft = buildNextCycle(p); save(); go("draft", { id: p.id }); });
+  else if (r && p.phone) { tone = "urgent"; btn = B("Relancer sur WhatsApp", relance); }
+  else tone = p.programSentAt ? "ok" : "wait";
+  tone = paxTone(p, st);
+  const second = r && p.phone && btn && btn.textContent !== "Relancer sur WhatsApp" ? h("button", { class: "btn ghost", text: "Relancer sur WhatsApp", onclick: relance }) : null;
+  return h("section", { class: "act act-" + tone }, [
+    h("p", { class: "act-k", text: tone === "ok" ? "Tout est en ordre" : tone === "wait" ? "En attente" : "À faire maintenant" }),
+    h("p", { class: "act-t", text: nextAction(p, st) }),
+    r ? h("p", { class: "act-why", text: r.why + (p.relancedAt ? ". Dernière relance le " + dayMonth(p.relancedAt) : "") }) : null,
+    btn || second ? h("div", { class: "row" }, [btn, second]) : null
+  ]);
+}
+function profileLine(p) {
+  const pr = paxProfile(p);
+  const bits = [pr.age !== null ? pr.age + " ans" : null, pr.sex === "H" ? "homme" : pr.sex === "F" ? "femme" : null,
+    pr.height ? pr.height + " cm" : null, pr.weight ? String(pr.weight).replace(".", ",") + " kg" : null, GOALS[pr.goal].label.toLowerCase()].filter(Boolean);
+  return h("p", { class: "prof-line" }, [h("span", { text: bits.join(", ") }), pr.cautions.length ? h("span", { class: "prof-warn", text: " " + pr.cautions.length + " précaution" + (pr.cautions.length > 1 ? "s" : "") }) : null]);
+}
+function profileSection(p) {
+  const pr = paxProfile(p), ov = p.coachProfile || {};
+  const set = (k, v) => { p.coachProfile = Object.assign({}, p.coachProfile || {}); if (v === "" || v === null) delete p.coachProfile[k]; else p.coachProfile[k] = v; save(); render(); };
+  const sel = (k, opts, cur) => h("select", { onchange: e => set(k, k === "sessions" ? (e.target.value ? Number(e.target.value) : "") : e.target.value) },
+    [["", "Automatique"]].concat(opts).map(([v, l]) => h("option", { value: v, text: l, selected: String(cur || "") === String(v) || undefined })));
+  const zonesAll = ["Genou gauche", "Épaule gauche", "Bas du dos", "Poignet gauche", "Coude gauche", "Cheville gauche", "Hanche gauche"];
+  const rows = [
+    ["Âge", pr.age !== null ? pr.age + " ans" : "inconnu"],
+    ["Sexe", pr.sex === "H" ? "Homme" : pr.sex === "F" ? "Femme" : "inconnu"],
+    ["Corps", [pr.height ? pr.height + " cm" : null, pr.weight ? String(pr.weight).replace(".", ",") + " kg" : null, pr.bmi ? "IMC " + String(pr.bmi).replace(".", ",") : null, pr.whtr ? "tour de taille / taille " + String(pr.whtr).replace(".", ",") : null].filter(Boolean).join(", ") || "pas de mesure"],
+    ["Objectif", GOALS[pr.goal].label + " (" + pr.goalFrom + ")"],
+    ["Séances", pr.sessions + " par semaine"],
+    ["Matériel", pr.materiel || "non précisé"]
+  ];
+  return h("section", { class: "info" }, [
+    h("h2", { text: "Profil et objectif" }),
+    !pr.hasTest ? h("p", { class: "warn", text: "Pas encore de test reçu : profil incomplet. Son programme actuel est le programme de base, pas adapté à lui." }) : null,
+    h("dl", { class: "kv" }, rows.map(r => [h("dt", { text: r[0] }), h("dd", { text: r[1] })]).flat()),
+    pr.cautions.length ? h("ul", { class: "list cautions" }, pr.cautions.map(c => h("li", { text: c }))) : h("p", { class: "hint", text: "Aucune précaution particulière." }),
+    h("h3", { text: "Corriger si besoin" }),
+    field("Objectif", sel("goal", Object.keys(GOALS).map(k => [k, GOALS[k].label]), ov.goal)),
+    field("Sexe", sel("sex", [["H", "Homme"], ["F", "Femme"]], ov.sex)),
+    field("Date de naissance", input("date", ov.birth || (p.profile && p.profile.birth) || "", v => { p.coachProfile = Object.assign({}, p.coachProfile || {}, { birth: String(v).slice(0, 10) }); save(); })),
+    field("Séances par semaine", sel("sessions", [[2, "2"], [3, "3"], [4, "4"], [5, "5"]], ov.sessions)),
+    h("div", { class: "q" }, [h("p", { text: "Zones à protéger (en plus de ce qu'il a déclaré)" }), h("div", { class: "chips zone-chips" }, zonesAll.map(z => {
+      const on = (ov.protect || []).includes(z);
+      return h("button", { class: "chip" + (on ? " on" : ""), text: z.replace(" gauche", ""), onclick: () => { const a = new Set(ov.protect || []); on ? a.delete(z) : a.add(z); set("protect", [...a]); } });
+    }))]),
+    h("p", { class: "hint", text: "L'app s'en sert pour construire son programme, ses progressions et ses cycles." }),
+    pr.hasTest ? h("button", { class: "btn ghost", text: "Refaire son programme d'après le test et ce profil", onclick: () => {
+      const lt = p.tests.filter(t => !t.blocked).slice(-1)[0]; p.draft = buildProgramFromTest(lt, p.name, p); p.draftFromTestId = lt.id; save(); go("draft", { id: p.id }); } }) : null
+  ]);
+}
+function tabBar(cur, setTab, counts) {
+  return h("nav", { class: "tabs", role: "tablist" }, PAX_TABS.map(([k, l]) => h("button", { class: "tab" + (k === cur ? " on" : ""), role: "tab", "aria-selected": k === cur ? "true" : "false", onclick: () => setTab(k) },
+    [l, counts[k] ? h("span", { class: "tab-n", text: String(counts[k]) }) : null])));
+}
 VIEWS.coachPax = function (params) {
   const p = S.coach.pax.find(x => x.id === params.id);
   if (!p) return screen("Pax introuvable", null, []);
@@ -1376,22 +1533,41 @@ VIEWS.coachPax = function (params) {
   if (!p.draft && (p.proposals || []).some(x => x.status === "pending") && !(p.suiteIgnoredAt && p.lastReportAt && p.suiteIgnoredAt >= p.lastReportAt)) {
     const d = buildNextProgram(p); if (d) { p.draft = d; save(); }
   }
-  const al = paxAlerts(p).filter(x => !/progression|Programme pas|Programme proposé/.test(x));
+  const st = paxStatus(p);
+  // Alertes d'information seulement : les actions sont dans la carte du haut.
+  const al = paxAlerts(p).filter(x => !/progression|Programme|retard|sans séance|Test envoyé|Cycle de|nvité|confirmé/.test(x));
   const pend = (p.proposals || []).filter(x => x.status === "pending");
   const lastTest = p.tests.length ? p.tests[p.tests.length - 1] : null;
   const notes = area(p.notes, v => { p.notes = v.slice(0, 5000); save(); }, 4);
-  return screen(p.name, p.lastReportAt ? "Dernier rapport le " + frDate(p.lastReportAt) : "Aucun rapport reçu", [
-    statusSection(p),
-    p.sessions.length || p.programSentAt ? h("section", null, [h("h2", { text: "Calendrier" }), paxCalendar(p, paxStatus(p))]) : null,
-    scoreSection(p, paxStatus(p)),
-    al.length ? h("section", { class: "alerts" }, al.map(x => h("p", { class: "warn", text: x }))) : null,
-    relanceSection(p),
+  const tab = paxTab[p.id] || "suivi";
+  const setTab = k => { paxTab[p.id] = k; render(); window.scrollTo(0, 0); };
+  const panes = {
+    suivi: () => [
+      al.length ? h("section", { class: "alerts" }, al.map(x => h("p", { class: "warn", text: x }))) : null,
+      p.programSentAt || p.sessions.length ? statusSection(p) : null,
+      remainingSection(p),
+      p.sessions.length || p.programSentAt ? h("section", { class: "info" }, [h("h2", { text: "Calendrier" }), paxCalendar(p, st)]) : null,
+      scoreSection(p, st)
+    ],
+    programme: () => [
+    p.draft ? h("section", null, [
+      h("h2", { text: p.draft.kind === "cycle" ? "Cycle suivant proposé" : p.draft.kind === "suite" ? "Programme suivant proposé" : "Programme proposé d'après le test" }),
+      h("p", { class: "hint", text: "Préparé automatiquement le " + frDate(p.draft.createdAt) + ". Rien n'est envoyé sans toi." }),
+      h("div", { class: "row" }, [h("button", { class: "btn primary", text: "Voir et valider", onclick: () => go("draft", { id: p.id }) })])
+    ]) : null,
+    pend.length ? h("section", null, [h("h2", { text: "Progressions à valider" }),
+      pend.length > 1 ? h("button", { class: "btn primary", text: "Tout valider (" + pend.length + ")", onclick: () => {
+        pend.forEach(pr => { applyProposal(p, pr, null); pr.status = "accepted"; p.decided.push(pr.key); });
+        save(); toast("Tout est validé. Pense à renvoyer le programme."); render();
+      } }) : null].concat(pend.map(pr => proposalCard(p, pr)))) : null,
     h("section", null, [
-      h("h2", { text: "Connexion" }),
-      h("p", { class: p.connectedAt ? "" : "hint", text: p.connectedAt ? "Connecté depuis le " + frDate(p.connectedAt) + "." : (p.invitedAt ? "Invitation envoyée le " + frDate(p.invitedAt) + ". Il te préviendra sur WhatsApp une fois l'app installée." : "Pas encore invité.") }),
+      h("h2", { text: "Programme" }),
+      h("p", { class: "hint", text: p.programSentAt ? (p.programDirty ? "Modifié depuis le dernier envoi du " + frDate(p.programSentAt) : "Envoyé le " + frDate(p.programSentAt)) : "Jamais envoyé" }),
+      field("Message joint au programme", area(p.messageDraft || "", v => { p.messageDraft = v.slice(0, 1000); save(); }, 3), "Il s'affiche sur l'accueil de ton pax quand il ouvre le programme."),
       h("div", { class: "row" }, [
-        h("button", { class: p.connectedAt ? "btn ghost" : "btn primary", text: p.invitedAt ? "Renvoyer l'invitation" : "Inviter sur WhatsApp", onclick: () => sendInvite(p) }),
-        p.connectedAt ? null : h("button", { class: "btn ghost", text: "Il m'a prévenu", onclick: () => { p.connectedAt = new Date().toISOString(); save(); toast(p.name + " est noté comme connecté."); render(); } })
+        h("button", { class: "btn ghost", text: "Modifier", onclick: () => go("programEdit", { id: p.id }) }),
+        h("button", { class: "btn ghost", text: "Créer le cycle suivant", onclick: () => { p.draft = buildNextCycle(p); save(); go("draft", { id: p.id }); } }),
+        h("button", { class: "btn primary", text: "Envoyer le programme", onclick: () => sendProgram(p) })
       ])
     ]),
     h("section", null, [
@@ -1403,26 +1579,8 @@ VIEWS.coachPax = function (params) {
         h("button", { class: "btn ghost", text: "Importer un test pour " + p.name.split(" ")[0], onclick: () => pickFile(p.id) })
       ])
     ]),
-    p.draft ? h("section", null, [
-      h("h2", { text: p.draft.kind === "cycle" ? "Cycle suivant proposé" : p.draft.kind === "suite" ? "Programme suivant proposé" : "Programme proposé d'après le test" }),
-      h("p", { class: "hint", text: "Préparé automatiquement le " + frDate(p.draft.createdAt) + ". Rien n'est envoyé sans toi." }),
-      h("div", { class: "row" }, [h("button", { class: "btn primary", text: "Voir et valider", onclick: () => go("draft", { id: p.id }) })])
-    ]) : null,
-    h("section", null, [
-      h("h2", { text: "Programme" }),
-      h("p", { class: "hint", text: p.programSentAt ? (p.programDirty ? "Modifié depuis le dernier envoi du " + frDate(p.programSentAt) : "Envoyé le " + frDate(p.programSentAt)) : "Jamais envoyé" }),
-      field("Message joint au programme", area(p.messageDraft || "", v => { p.messageDraft = v.slice(0, 1000); save(); }, 3), "Il s'affiche sur l'accueil de ton pax quand il ouvre le programme."),
-      h("div", { class: "row" }, [
-        h("button", { class: "btn ghost", text: "Modifier", onclick: () => go("programEdit", { id: p.id }) }),
-        h("button", { class: "btn ghost", text: "Créer le cycle suivant", onclick: () => { p.draft = buildNextCycle(p); save(); go("draft", { id: p.id }); } }),
-        h("button", { class: "btn primary", text: "Envoyer le programme", onclick: () => sendProgram(p) })
-      ])
-    ]),
-    pend.length ? h("section", null, [h("h2", { text: "Progressions à valider" }),
-      pend.length > 1 ? h("button", { class: "btn primary", text: "Tout valider (" + pend.length + ")", onclick: () => {
-        pend.forEach(pr => { applyProposal(p, pr, null); pr.status = "accepted"; p.decided.push(pr.key); });
-        save(); toast("Tout est validé. Pense à renvoyer le programme."); render();
-      } }) : null].concat(pend.map(pr => proposalCard(p, pr)))) : null,
+    ],
+    historique: () => [
     h("section", null, [
       h("h2", { text: "Séances" }),
       p.sessions.length ? h("nav", { class: "menu" }, p.sessions.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 12).map(s =>
@@ -1435,15 +1593,35 @@ VIEWS.coachPax = function (params) {
       h("li", { text: shortDate(x.date) + ", " + x.zone + (x.intensity !== null ? ", " + x.intensity + "/10" : "") + (x.context ? ", " + x.context : "") + (x.comment ? ". " + x.comment : "") })))]) : null,
     p.measures.length ? h("section", null, [h("h2", { text: "Mesures" }), measureTrend(p), h("ul", { class: "list" }, p.measures.slice().reverse().slice(0, 10).map(m =>
       h("li", { text: shortDate(m.date) + " : " + [m.poids ? m.poids + " kg" : "", m.tour ? "taille " + m.tour + " cm" : "", m.pouls ? "pouls " + m.pouls : ""].filter(Boolean).join(", ") })))]) : null,
+    ],
+    profil: () => [
+      profileSection(p),
+    h("section", null, [
+      h("h2", { text: "Connexion" }),
+      h("p", { class: p.connectedAt ? "" : "hint", text: p.connectedAt ? "Connecté depuis le " + frDate(p.connectedAt) + "." : (p.invitedAt ? "Invitation envoyée le " + frDate(p.invitedAt) + ". Il te préviendra sur WhatsApp une fois l'app installée." : "Pas encore invité.") }),
+      h("div", { class: "row" }, [
+        h("button", { class: p.connectedAt ? "btn ghost" : "btn primary", text: p.invitedAt ? "Renvoyer l'invitation" : "Inviter sur WhatsApp", onclick: () => sendInvite(p) }),
+        p.connectedAt ? null : h("button", { class: "btn ghost", text: "Il m'a prévenu", onclick: () => { p.connectedAt = new Date().toISOString(); save(); toast(p.name + " est noté comme connecté."); render(); } })
+      ])
+    ]),
     h("section", null, [
       h("h2", { text: "Contact" }),
       field("WhatsApp de " + p.name, input("tel", p.phone ? "+" + p.phone : "", v => { let d = v.replace(/[^\d+]/g, ""); if (d.startsWith("0")) d = "33" + d.slice(1); p.phone = d.replace(/\D/g, "").slice(0, 15); save(); }, { inputmode: "tel", placeholder: "+33 6 12 34 56 78" })),
       h("button", { class: "btn ghost", text: "Écrire sur WhatsApp", onclick: () => openWhatsApp(p.phone, "") })
     ]),
     h("section", null, [h("h2", { text: "Notes privées" }), h("p", { class: "hint", text: "Jamais envoyées au pax." }), notes]),
+    h("section", null, [h("h2", { text: "Notes privées" }), h("p", { class: "hint", text: "Jamais envoyées au pax." }), notes]),
     h("button", { class: "link danger", text: "Supprimer ce pax et ses données", onclick: () => confirmSheet("Supprimer " + p.name + " ?", "Son programme, ses rapports, ses tests et tes notes seront effacés de ce téléphone.", "Supprimer", () => {
       S.coach.pax = S.coach.pax.filter(x => x.id !== p.id); save(); back();
     }, true) })
+    ]
+  };
+  return screen(p.name, p.lastReportAt ? "Dernier rapport le " + frDate(p.lastReportAt) : "Aucun rapport reçu", [
+    stepsLine(p),
+    profileLine(p),
+    actionCard(p, st, setTab),
+    tabBar(tab, setTab, { programme: pend.length + (p.draft ? 1 : 0), historique: 0 }),
+    h("div", { class: "pane", role: "tabpanel" }, panes[tab]())
   ]);
 };
 
@@ -1663,7 +1841,7 @@ if (!NB && "serviceWorker" in navigator && (location.protocol === "https:" || lo
 if (!NB && navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(() => {}); }
 if (migrateCoachLibrary()) save();
 // Nouvelle règle de progression : on relit une fois les séances déjà reçues.
-if (S.role === "coach" && S.coach && S.coach.engine !== 2) { S.coach.pax.forEach(p => { try { computeProposals(p); } catch (e) { /* pax ignoré */ } }); S.coach.engine = 2; save(); }
+if (S.role === "coach" && S.coach && S.coach.engine !== 3) { S.coach.pax.forEach(p => { try { computeProposals(p); } catch (e) { /* pax ignoré */ } }); S.coach.engine = 3; save(); }
 readInvite();
 home();
 async function readDataLink() {
