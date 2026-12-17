@@ -337,7 +337,9 @@ function relanceFor(p, st) {
 function nextAction(p, st) {
   const pend = (p.proposals || []).filter(x => x.status === "pending").length;
   if (!p.programSentAt && testPending(p)) return daysSince(p.testSentAt) >= 3 ? "Relance-le : test envoyé le " + frDate(p.testSentAt) + ", toujours pas reçu." : "Test envoyé le " + frDate(p.testSentAt) + " : attends ses résultats.";
-  if (!p.programSentAt) return "Envoie-lui son premier programme.";
+  if (!p.programSentAt && !p.connectedAt) return p.invitedAt && daysSince(p.invitedAt) >= 3 ? "App pas encore installée (invité le " + frDate(p.invitedAt) + ") : renvoie-lui l'invitation." : "Attends qu'il installe l'app.";
+  if (!p.programSentAt && !p.tests.length) return "Son app lui propose le test de départ : attends son rapport, ou envoie-lui son programme directement.";
+  if (!p.programSentAt) return "Test reçu : vérifie son programme et envoie-le.";
   if (p.draft) return p.draft.kind === "cycle" ? "Le cycle suivant est prêt : vérifie-le, valide-le puis envoie-le." : p.draft.kind === "suite" ? "Le programme suivant est prêt : vérifie-le, valide-le puis envoie-le." : "Un programme d'après son test est prêt : vérifie-le, valide-le puis envoie-le.";
   if (p.programDirty) return "Ton programme modifié n'est pas encore envoyé : envoie-le.";
   if (pend) return pend + " progression" + (pend > 1 ? "s" : "") + " à valider, puis renvoie le programme.";
@@ -442,4 +444,35 @@ function paxScore(p, st) {
   const fe = recent.map(s => s.feeling).filter(x => x !== null && x !== undefined);
   const pains = (p.pains || []).filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 28).length;
   return { note: note, parts: parts, feeling: fe.length ? Math.round(fe.reduce((a, b) => a + b, 0) / fe.length * 10) / 10 : null, pains: pains, sessions28: recent.length };
+}
+
+/* ---------- Suivi global : étapes et ce qu'il reste ---------- */
+
+function paxSteps(p) {
+  const st = paxStatus(p), testIn = p.tests.length > 0;
+  return [
+    { label: "Invité", ok: !!p.invitedAt || !!p.connectedAt },
+    { label: "App installée", ok: !!p.connectedAt },
+    { label: testIn ? "Test reçu" : p.testSentAt ? "Test demandé" : "Test", ok: testIn, half: !testIn && !!p.testSentAt },
+    { label: p.programSentAt && p.programDirty ? "Modifs à envoyer" : "Programme envoyé", ok: !!p.programSentAt && !p.programDirty, half: !!p.programSentAt && !!p.programDirty },
+    { label: p.programSentAt ? (st.cycleOver ? "Cycle terminé" : "Semaine " + st.week + "/" + st.weeks) : "Cycle", ok: !!p.programSentAt && st.cycleOver, half: !!p.programSentAt && !st.cycleOver }
+  ];
+}
+
+/* Ce qu'il reste au pax dans son cycle : nombre, ordre des prochaines séances et leur contenu */
+function remainingPlan(p, st) {
+  st = st || paxStatus(p);
+  const prog = p.program;
+  if (!prog || !p.programSentAt) return null;
+  const nums = Array.from(new Set(prog.sessions.map(s => s.num))).sort((a, b) => a - b);
+  const left = Math.max(0, st.planned - st.done);
+  const order = [];
+  let n = st.next;
+  for (let i = 0; i < Math.min(left, 12); i++) { order.push(n); n = nums[(nums.indexOf(n) + 1) % nums.length]; }
+  const lib = exMapAll();
+  const next = prog.sessions.filter(s => s.num === st.next).map(s => ({ lieu: s.lieu, title: s.title,
+    items: s.items.map(i => ({ name: lib[i.exId] ? lib[i.exId].name : i.exId, ex: lib[i.exId], sets: i.sets, target: i.target })) }));
+  const daysLeft = st.end ? Math.max(0, Math.ceil((new Date(st.end) - Date.now()) / 86400000)) : null;
+  const deloadFrom = prog.deload && (p.cycleStartAt || p.programSentAt) ? new Date(new Date(p.cycleStartAt || p.programSentAt).getTime() + (st.weeks - 1) * 7 * 86400000).toISOString() : null;
+  return { left: left, order: order, next: next, daysLeft: daysLeft, perWeekNeeded: daysLeft ? Math.round(left / daysLeft * 70) / 10 : null, deloadFrom: deloadFrom };
 }
