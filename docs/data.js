@@ -228,6 +228,7 @@ const TEST_BLOCKS = [
         "Tour de taille : debout, ventre relâché, le mètre au niveau du nombril, bien à l'horizontale.",
         "Pouls au repos : assis tranquille quelques minutes, deux doigts sur le côté du cou, compte 15 secondes puis multiplie par 4."],
       fields: [
+        { id: "sexe", type: "radio", label: "Sexe", options: ["Homme", "Femme"] },
         { id: "taille", type: "num", label: "Taille", unit: "cm" },
         { id: "poids", type: "num", label: "Poids", unit: "kg" },
         { id: "tour", type: "num", label: "Tour de taille", unit: "cm" },
@@ -367,6 +368,7 @@ const TEST_BLOCKS = [
   { id: "fin", name: "Pour finir", tests: [
     { id: "fin", name: "Pour finir", steps: ["Ces réponses aident ton coach à construire ton programme."],
       fields: [
+        { id: "objectif", type: "radio", label: "Ton objectif principal", options: ["Prise de muscle", "Perte de poids", "Remise en forme et santé", "Force et street workout", "Préparation physique"] },
         { id: "dur", type: "text", label: "Le test le plus dur" },
         { id: "gene", type: "text", label: "Douleur ou gêne pendant le test (où, sur quel test)" },
         { id: "priorite", type: "text", label: "Ce que tu veux améliorer en priorité" },

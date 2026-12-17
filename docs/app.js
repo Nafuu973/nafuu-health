@@ -353,7 +353,7 @@ function importReport(o) {
   p.unseen = true;
   computeProposals(p);
   const lt = p.tests.filter(t => !t.blocked).sort((a, b) => (a.date < b.date ? -1 : 1)).pop();
-  if (lt && p.draftFromTestId !== lt.id) { p.draft = buildProgramFromTest(lt, p.name); p.draftFromTestId = lt.id; }
+  if (lt && p.draftFromTestId !== lt.id) { p.draft = buildProgramFromTest(lt, p.name, p); p.draftFromTestId = lt.id; }
   else if (!p.draft || p.draft.kind === "suite") { p.draft = paxStatus(p).cycleOver ? buildNextCycle(p) : buildNextProgram(p); }
   save(); toast((forced ? "Test ajouté à " : "Rapport de ") + p.name + (forced ? "." : " importé."));
   stack = []; go("coachHome"); go("coachPax", { id: p.id });
@@ -428,7 +428,7 @@ function evalItem(it) {
 const NO_PROGRESSION = new Set(["open-book", "anges-mur", "genou-mur", "fente-psoas", "squat-bras-assiste"]);
 const POWER = new Set(["saut-vertical", "saut-longueur", "box-jump"]);
 function computeProposals(p) {
-  const exs = coachEx();
+  const exs = coachEx(), prof = paxProfile(p), RS = restartReps(prof);
   const decided = new Set(p.decided || []);
   p.proposals = (p.proposals || []).filter(x => x.status !== "pending");
   p.program.sessions.forEach(s => {
@@ -478,16 +478,16 @@ function computeProposals(p) {
       const got = Math.max(item.target, r1.minDone), over = got > item.target;
       const why = over ? "Prévu " + item.target + ", il en a fait " + got + " minimum, effort " + r1.maxEff + "." + miss : "Toutes les séries propres à " + item.target + ", effort " + r1.maxEff + "." + miss;
       if (ex.unit === "reps") {
-        const cap = POWER.has(item.exId) ? 6 : 12;
-        if (got >= 12 && !POWER.has(item.exId) && harderEx) p.proposals.push(Object.assign(base, { kind: "harder", newExId: harderEx.id, newName: harderEx.name, to: { sets: item.sets, target: harderEx.unit === "s" ? 20 : 6 }, reason: why }));
-        else if (got >= 12 && !POWER.has(item.exId) && ex.harder) p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.harder, to: { sets: item.sets, target: 6 }, reason: why }));
-        else if (got >= 12 && !POWER.has(item.exId) && /avec lest$/.test(ex.name)) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: got + 1 }, reason: why + " Avec lest : on monte doucement, ou tu charges plus le sac." }));
-        else if (got >= 12 && !POWER.has(item.exId)) {
+        const cap = POWER.has(item.exId) ? 6 : repCap(prof, item.exId);
+        if (got >= cap && !POWER.has(item.exId) && harderEx) p.proposals.push(Object.assign(base, { kind: "harder", newExId: harderEx.id, newName: harderEx.name, to: { sets: item.sets, target: harderEx.unit === "s" ? 20 : RS }, reason: why + (cap !== 12 ? " Plafond de " + cap + " pour l'objectif " + GOALS[prof.goal].label.toLowerCase() + "." : "") }));
+        else if (got >= cap && !POWER.has(item.exId) && ex.harder) p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.harder, to: { sets: item.sets, target: RS }, reason: why }));
+        else if (got >= cap && !POWER.has(item.exId) && /avec lest$/.test(ex.name)) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: got + 1 }, reason: why + " Avec lest : on monte doucement, ou tu charges plus le sac." }));
+        else if (got >= cap && !POWER.has(item.exId)) {
           // Dernier niveau de l'échelle : une série de plus, puis du lest.
-          if (item.sets < 5) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets + 1, target: 12 }, reason: why + " Dernier niveau : une série de plus." }));
+          if (item.sets < 5) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets + 1, target: cap }, reason: why + " Dernier niveau : une série de plus." }));
           else p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.name + ", avec lest", to: { sets: 4, target: 8 }, reason: why + " Dernier niveau et 5 séries : on ajoute du lest (sac à dos chargé)." }));
         } else {
-          const inc = r1.maxEff <= 5 ? 2 : 1;
+          const inc = r1.maxEff <= 5 && !prof.gentle ? 2 : 1;
           const nt = Math.min(cap, got + inc);
           if (nt > item.target) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: nt }, reason: why }));
         }
@@ -1443,6 +1443,9 @@ VIEWS.draft = function (params) {
   ] });
 };
 function sendProgram(p) {
+  if (!p.tests.length && !p.programSentAt && !p.sendGeneric) {
+    return confirmSheet("Envoyer sans test ?", "Tu n'as pas reçu son test de départ : ce programme est le programme de base, pas adapté à son âge, son corps ni son objectif. Attends son test si tu peux.", "Envoyer quand même", () => { p.sendGeneric = true; sendProgram(p); p.sendGeneric = false; save(); });
+  }
   const exs = coachEx(), used = {};
   p.program.sessions.forEach(s => s.items.forEach(i => { if (exs[i.exId]) used[i.exId] = exs[i.exId]; }));
   const file = { type: "nafuu-programme", v: 1, issuedAt: new Date().toISOString(), message: (p.messageDraft || "").slice(0, 1000), coach: { name: S.coach.name, phone: S.coach.phone },
@@ -1478,6 +1481,45 @@ function actionCard(p, st, setTab) {
     h("p", { class: "act-t", text: nextAction(p, st) }),
     r ? h("p", { class: "act-why", text: r.why + (p.relancedAt ? ". Dernière relance le " + dayMonth(p.relancedAt) : "") }) : null,
     btn || second ? h("div", { class: "row" }, [btn, second]) : null
+  ]);
+}
+function profileLine(p) {
+  const pr = paxProfile(p);
+  const bits = [pr.age !== null ? pr.age + " ans" : null, pr.sex === "H" ? "homme" : pr.sex === "F" ? "femme" : null,
+    pr.height ? pr.height + " cm" : null, pr.weight ? String(pr.weight).replace(".", ",") + " kg" : null, GOALS[pr.goal].label.toLowerCase()].filter(Boolean);
+  return h("p", { class: "prof-line" }, [h("span", { text: bits.join(", ") }), pr.cautions.length ? h("span", { class: "prof-warn", text: " " + pr.cautions.length + " précaution" + (pr.cautions.length > 1 ? "s" : "") }) : null]);
+}
+function profileSection(p) {
+  const pr = paxProfile(p), ov = p.coachProfile || {};
+  const set = (k, v) => { p.coachProfile = Object.assign({}, p.coachProfile || {}); if (v === "" || v === null) delete p.coachProfile[k]; else p.coachProfile[k] = v; save(); render(); };
+  const sel = (k, opts, cur) => h("select", { onchange: e => set(k, k === "sessions" ? (e.target.value ? Number(e.target.value) : "") : e.target.value) },
+    [["", "Automatique"]].concat(opts).map(([v, l]) => h("option", { value: v, text: l, selected: String(cur || "") === String(v) || undefined })));
+  const zonesAll = ["Genou gauche", "Épaule gauche", "Bas du dos", "Poignet gauche", "Coude gauche", "Cheville gauche", "Hanche gauche"];
+  const rows = [
+    ["Âge", pr.age !== null ? pr.age + " ans" : "inconnu"],
+    ["Sexe", pr.sex === "H" ? "Homme" : pr.sex === "F" ? "Femme" : "inconnu"],
+    ["Corps", [pr.height ? pr.height + " cm" : null, pr.weight ? String(pr.weight).replace(".", ",") + " kg" : null, pr.bmi ? "IMC " + String(pr.bmi).replace(".", ",") : null, pr.whtr ? "tour de taille / taille " + String(pr.whtr).replace(".", ",") : null].filter(Boolean).join(", ") || "pas de mesure"],
+    ["Objectif", GOALS[pr.goal].label + " (" + pr.goalFrom + ")"],
+    ["Séances", pr.sessions + " par semaine"],
+    ["Matériel", pr.materiel || "non précisé"]
+  ];
+  return h("section", { class: "info" }, [
+    h("h2", { text: "Profil et objectif" }),
+    !pr.hasTest ? h("p", { class: "warn", text: "Pas encore de test reçu : profil incomplet. Son programme actuel est le programme de base, pas adapté à lui." }) : null,
+    h("dl", { class: "kv" }, rows.map(r => [h("dt", { text: r[0] }), h("dd", { text: r[1] })]).flat()),
+    pr.cautions.length ? h("ul", { class: "list cautions" }, pr.cautions.map(c => h("li", { text: c }))) : h("p", { class: "hint", text: "Aucune précaution particulière." }),
+    h("h3", { text: "Corriger si besoin" }),
+    field("Objectif", sel("goal", Object.keys(GOALS).map(k => [k, GOALS[k].label]), ov.goal)),
+    field("Sexe", sel("sex", [["H", "Homme"], ["F", "Femme"]], ov.sex)),
+    field("Date de naissance", input("date", ov.birth || (p.profile && p.profile.birth) || "", v => { p.coachProfile = Object.assign({}, p.coachProfile || {}, { birth: String(v).slice(0, 10) }); save(); })),
+    field("Séances par semaine", sel("sessions", [[2, "2"], [3, "3"], [4, "4"], [5, "5"]], ov.sessions)),
+    h("div", { class: "q" }, [h("p", { text: "Zones à protéger (en plus de ce qu'il a déclaré)" }), h("div", { class: "chips zone-chips" }, zonesAll.map(z => {
+      const on = (ov.protect || []).includes(z);
+      return h("button", { class: "chip" + (on ? " on" : ""), text: z.replace(" gauche", ""), onclick: () => { const a = new Set(ov.protect || []); on ? a.delete(z) : a.add(z); set("protect", [...a]); } });
+    }))]),
+    h("p", { class: "hint", text: "L'app s'en sert pour construire son programme, ses progressions et ses cycles." }),
+    pr.hasTest ? h("button", { class: "btn ghost", text: "Refaire son programme d'après le test et ce profil", onclick: () => {
+      const lt = p.tests.filter(t => !t.blocked).slice(-1)[0]; p.draft = buildProgramFromTest(lt, p.name, p); p.draftFromTestId = lt.id; save(); go("draft", { id: p.id }); } }) : null
   ]);
 }
 function tabBar(cur, setTab, counts) {
@@ -1553,6 +1595,7 @@ VIEWS.coachPax = function (params) {
       h("li", { text: shortDate(m.date) + " : " + [m.poids ? m.poids + " kg" : "", m.tour ? "taille " + m.tour + " cm" : "", m.pouls ? "pouls " + m.pouls : ""].filter(Boolean).join(", ") })))]) : null,
     ],
     profil: () => [
+      profileSection(p),
     h("section", null, [
       h("h2", { text: "Connexion" }),
       h("p", { class: p.connectedAt ? "" : "hint", text: p.connectedAt ? "Connecté depuis le " + frDate(p.connectedAt) + "." : (p.invitedAt ? "Invitation envoyée le " + frDate(p.invitedAt) + ". Il te préviendra sur WhatsApp une fois l'app installée." : "Pas encore invité.") }),
@@ -1575,6 +1618,7 @@ VIEWS.coachPax = function (params) {
   };
   return screen(p.name, p.lastReportAt ? "Dernier rapport le " + frDate(p.lastReportAt) : "Aucun rapport reçu", [
     stepsLine(p),
+    profileLine(p),
     actionCard(p, st, setTab),
     tabBar(tab, setTab, { programme: pend.length + (p.draft ? 1 : 0), historique: 0 }),
     h("div", { class: "pane", role: "tabpanel" }, panes[tab]())
