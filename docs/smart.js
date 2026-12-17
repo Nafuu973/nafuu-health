@@ -459,6 +459,17 @@ function paxSteps(p) {
   ];
 }
 
+/* Couleur d'état d'un pax : urgent (rouge), todo (à faire), wait (en attente de lui), ok */
+function paxTone(p, st) {
+  st = st || paxStatus(p);
+  const pend = (p.proposals || []).some(x => x.status === "pending");
+  if (st.late >= 2 || relanceFor(p, st) && !/mesure/i.test(relanceFor(p, st).why)) return "urgent";
+  if (!p.programSentAt && !p.connectedAt) return p.invitedAt && daysSince(p.invitedAt) >= 3 ? "urgent" : "wait";
+  if (p.draft || pend || (p.programSentAt && p.programDirty) || (!p.programSentAt && p.tests.length) || st.cycleOver || st.late) return "todo";
+  return p.programSentAt ? "ok" : "wait";
+}
+const TONE_ORDER = { urgent: 0, todo: 1, wait: 2, ok: 3 };
+
 /* Ce qu'il reste au pax dans son cycle : nombre, ordre des prochaines séances et leur contenu */
 function remainingPlan(p, st) {
   st = st || paxStatus(p);

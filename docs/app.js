@@ -1230,7 +1230,7 @@ function nextSessionBlock(plan) {
 function remainingSection(p) {
   const st = paxStatus(p), plan = remainingPlan(p, st);
   if (!plan) return h("section", { class: "info" }, [h("h2", { text: "Ce qu'il lui reste" }),
-    h("p", { class: "hint", text: p.programDirty || p.draft ? "Son programme est prêt chez toi mais pas encore envoyé : il n'a rien à faire pour l'instant." : p.tests.length ? "Test reçu : prépare et envoie-lui son programme." : "Pas encore de programme. Son app lui propose déjà le test de départ dès l'installation." })]);
+    h("p", { class: "hint", text: !p.connectedAt ? "Rien pour l'instant : il doit d'abord installer l'app avec ton invitation. Son app lui proposera ensuite le test de départ." : p.programDirty || p.draft ? "Son programme est prêt chez toi mais pas encore envoyé : il n'a rien à faire pour l'instant." : p.tests.length ? "Test reçu : prépare et envoie-lui son programme." : "Pas encore de programme. Son app lui propose déjà le test de départ dès l'installation." })]);
   if (st.cycleOver || !plan.left) return h("section", { class: "info" }, [h("h2", { text: "Ce qu'il lui reste" }), h("p", { text: "Cycle terminé : plus de séance prévue. Crée le cycle suivant." })]);
   return h("section", { class: "info" }, [
     h("h2", { text: "Ce qu'il lui reste" }),
@@ -1279,7 +1279,7 @@ VIEWS.overview = function () {
 };
 VIEWS.coachHome = function () {
   const C = S.coach;
-  const sorted = C.pax.slice().sort((a, b) => paxAlerts(b).length - paxAlerts(a).length);
+  const sorted = C.pax.slice().sort((a, b) => TONE_ORDER[paxTone(a)] - TONE_ORDER[paxTone(b)] || a.name.localeCompare(b.name));
   const hasData = C.pax.some(p => p.sessions.length || p.tests.length), dsb = daysSince(C.lastBackupAt);
   return screen("Tes pax", C.name, [
     hasData && (dsb === null || dsb >= 7) ? h("section", { class: "alerts" }, [
@@ -1292,11 +1292,18 @@ VIEWS.coachHome = function () {
       h("button", { class: "btn ghost", text: "Importer un rapport", onclick: () => go("paste", { title: "Importer un rapport", lead: "Dans WhatsApp, reste appuyé sur le message de ton pax, copie-le, puis colle-le ici." }) })
     ]),
     sorted.length ? h("nav", { class: "menu" }, sorted.map(p => {
-      const al = paxAlerts(p);
-      const st = paxStatus(p);
-      const line = (p.programSentAt ? "Semaine " + st.week + "/" + st.weeks + ", " + st.done + "/" + st.planned + " séances. " : "") + nextAction(p, st);
-      return navRow(p.name, line, () => go("coachPax", { id: p.id }), p.unseen ? "Nouveau" : (al.length ? String(al.length) : null));
+      const st = paxStatus(p), t = paxTone(p, st);
+      return h("button", { class: "nav-row pax-row", onclick: () => go("coachPax", { id: p.id }) }, [
+        h("span", { class: "dot dot-" + t, "aria-label": { urgent: "Urgent", todo: "À faire", wait: "En attente", ok: "En ordre" }[t] }),
+        h("span", { class: "nr-main" }, [
+          h("span", { class: "nr-label", text: p.name }),
+          p.programSentAt ? h("span", { class: "nr-meta", text: (st.cycleOver ? "Cycle terminé" : "Semaine " + st.week + "/" + st.weeks) + ", " + st.done + "/" + st.planned + " séances" + (st.late ? ", " + st.late + " de retard" : "") }) : null,
+          h("span", { class: "nr-sub", text: nextAction(p, st) })
+        ]),
+        p.unseen ? h("span", { class: "badge", text: "Nouveau" }) : null
+      ]);
     })) : h("p", { text: "Aucun pax pour l'instant. Ajoute ton premier pax, puis envoie-lui son programme." }),
+    sorted.length ? h("p", { class: "glegend" }, [h("span", { class: "dot dot-urgent" }), " urgent  ", h("span", { class: "dot dot-todo" }), " à faire  ", h("span", { class: "dot dot-wait" }), " en attente de lui  ", h("span", { class: "dot dot-ok" }), " en ordre"]) : null,
     h("nav", { class: "menu" }, [
       navRow("Bibliothèque d'exercices", C.exercises.length + " exercices", () => go("library")),
       navRow("Réglages", "Profil, sauvegarde, effacement", () => go("coachSettings")),
@@ -1395,7 +1402,7 @@ function statusSection(p) {
     h("h2", { text: "Où il en est" }),
     p.programSentAt ? cycleGrid(st) : null,
     h("dl", { class: "kv" }, rows.map(r => [h("dt", { text: r[0] }), h("dd", { text: r[1] })]).flat()),
-    h("p", { class: "todo-line", text: nextAction(p, st) })
+    null
   ]);
 }
 function sendTest(p) {
@@ -1448,6 +1455,35 @@ function sendProgram(p) {
     "programme-" + p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".json");
 }
 
+const PAX_TABS = [["suivi", "Suivi"], ["programme", "Programme"], ["historique", "Historique"], ["profil", "Profil"]];
+const paxTab = {};
+/* La seule chose à faire maintenant pour ce pax, avec le bouton qui la fait. */
+function actionCard(p, st, setTab) {
+  const pend = (p.proposals || []).filter(x => x.status === "pending").length, r = relanceFor(p, st);
+  let tone = "todo", btn = null;
+  const B = (text, fn) => h("button", { class: "btn primary", text: text, onclick: fn });
+  const relance = () => { p.relancedAt = new Date().toISOString(); save(); openWhatsApp(p.phone, r.text); };
+  if (!p.programSentAt && !p.connectedAt) { tone = p.invitedAt && daysSince(p.invitedAt) >= 3 ? "urgent" : "wait"; btn = B(p.invitedAt ? "Renvoyer l'invitation" : "Inviter sur WhatsApp", () => sendInvite(p)); }
+  else if (p.draft) btn = B("Voir et valider le programme proposé", () => go("draft", { id: p.id }));
+  else if (pend) btn = B("Valider les progressions (" + pend + ")", () => setTab("programme"));
+  else if (p.programSentAt && p.programDirty) btn = B("Envoyer le programme", () => sendProgram(p));
+  else if (!p.programSentAt && p.tests.length) btn = B("Vérifier et envoyer son programme", () => setTab("programme"));
+  else if (st.cycleOver) btn = B("Créer le cycle suivant", () => { p.draft = buildNextCycle(p); save(); go("draft", { id: p.id }); });
+  else if (r && p.phone) { tone = "urgent"; btn = B("Relancer sur WhatsApp", relance); }
+  else tone = p.programSentAt ? "ok" : "wait";
+  tone = paxTone(p, st);
+  const second = r && p.phone && btn && btn.textContent !== "Relancer sur WhatsApp" ? h("button", { class: "btn ghost", text: "Relancer sur WhatsApp", onclick: relance }) : null;
+  return h("section", { class: "act act-" + tone }, [
+    h("p", { class: "act-k", text: tone === "ok" ? "Tout est en ordre" : tone === "wait" ? "En attente" : "À faire maintenant" }),
+    h("p", { class: "act-t", text: nextAction(p, st) }),
+    r ? h("p", { class: "act-why", text: r.why + (p.relancedAt ? ". Dernière relance le " + dayMonth(p.relancedAt) : "") }) : null,
+    btn || second ? h("div", { class: "row" }, [btn, second]) : null
+  ]);
+}
+function tabBar(cur, setTab, counts) {
+  return h("nav", { class: "tabs", role: "tablist" }, PAX_TABS.map(([k, l]) => h("button", { class: "tab" + (k === cur ? " on" : ""), role: "tab", "aria-selected": k === cur ? "true" : "false", onclick: () => setTab(k) },
+    [l, counts[k] ? h("span", { class: "tab-n", text: String(counts[k]) }) : null])));
+}
 VIEWS.coachPax = function (params) {
   const p = S.coach.pax.find(x => x.id === params.id);
   if (!p) return screen("Pax introuvable", null, []);
@@ -1455,24 +1491,41 @@ VIEWS.coachPax = function (params) {
   if (!p.draft && (p.proposals || []).some(x => x.status === "pending") && !(p.suiteIgnoredAt && p.lastReportAt && p.suiteIgnoredAt >= p.lastReportAt)) {
     const d = buildNextProgram(p); if (d) { p.draft = d; save(); }
   }
-  const al = paxAlerts(p).filter(x => !/progression|Programme pas|Programme proposé/.test(x));
+  const st = paxStatus(p);
+  // Alertes d'information seulement : les actions sont dans la carte du haut.
+  const al = paxAlerts(p).filter(x => !/progression|Programme|retard|sans séance|Test envoyé|Cycle de|nvité|confirmé/.test(x));
   const pend = (p.proposals || []).filter(x => x.status === "pending");
   const lastTest = p.tests.length ? p.tests[p.tests.length - 1] : null;
   const notes = area(p.notes, v => { p.notes = v.slice(0, 5000); save(); }, 4);
-  return screen(p.name, p.lastReportAt ? "Dernier rapport le " + frDate(p.lastReportAt) : "Aucun rapport reçu", [
-    stepsLine(p),
-    statusSection(p),
-    remainingSection(p),
-    p.sessions.length || p.programSentAt ? h("section", null, [h("h2", { text: "Calendrier" }), paxCalendar(p, paxStatus(p))]) : null,
-    scoreSection(p, paxStatus(p)),
-    al.length ? h("section", { class: "alerts" }, al.map(x => h("p", { class: "warn", text: x }))) : null,
-    relanceSection(p),
+  const tab = paxTab[p.id] || "suivi";
+  const setTab = k => { paxTab[p.id] = k; render(); window.scrollTo(0, 0); };
+  const panes = {
+    suivi: () => [
+      al.length ? h("section", { class: "alerts" }, al.map(x => h("p", { class: "warn", text: x }))) : null,
+      p.programSentAt || p.sessions.length ? statusSection(p) : null,
+      remainingSection(p),
+      p.sessions.length || p.programSentAt ? h("section", { class: "info" }, [h("h2", { text: "Calendrier" }), paxCalendar(p, st)]) : null,
+      scoreSection(p, st)
+    ],
+    programme: () => [
+    p.draft ? h("section", null, [
+      h("h2", { text: p.draft.kind === "cycle" ? "Cycle suivant proposé" : p.draft.kind === "suite" ? "Programme suivant proposé" : "Programme proposé d'après le test" }),
+      h("p", { class: "hint", text: "Préparé automatiquement le " + frDate(p.draft.createdAt) + ". Rien n'est envoyé sans toi." }),
+      h("div", { class: "row" }, [h("button", { class: "btn primary", text: "Voir et valider", onclick: () => go("draft", { id: p.id }) })])
+    ]) : null,
+    pend.length ? h("section", null, [h("h2", { text: "Progressions à valider" }),
+      pend.length > 1 ? h("button", { class: "btn primary", text: "Tout valider (" + pend.length + ")", onclick: () => {
+        pend.forEach(pr => { applyProposal(p, pr, null); pr.status = "accepted"; p.decided.push(pr.key); });
+        save(); toast("Tout est validé. Pense à renvoyer le programme."); render();
+      } }) : null].concat(pend.map(pr => proposalCard(p, pr)))) : null,
     h("section", null, [
-      h("h2", { text: "Connexion" }),
-      h("p", { class: p.connectedAt ? "" : "hint", text: p.connectedAt ? "Connecté depuis le " + frDate(p.connectedAt) + "." : (p.invitedAt ? "Invitation envoyée le " + frDate(p.invitedAt) + ". Il te préviendra sur WhatsApp une fois l'app installée." : "Pas encore invité.") }),
+      h("h2", { text: "Programme" }),
+      h("p", { class: "hint", text: p.programSentAt ? (p.programDirty ? "Modifié depuis le dernier envoi du " + frDate(p.programSentAt) : "Envoyé le " + frDate(p.programSentAt)) : "Jamais envoyé" }),
+      field("Message joint au programme", area(p.messageDraft || "", v => { p.messageDraft = v.slice(0, 1000); save(); }, 3), "Il s'affiche sur l'accueil de ton pax quand il ouvre le programme."),
       h("div", { class: "row" }, [
-        h("button", { class: p.connectedAt ? "btn ghost" : "btn primary", text: p.invitedAt ? "Renvoyer l'invitation" : "Inviter sur WhatsApp", onclick: () => sendInvite(p) }),
-        p.connectedAt ? null : h("button", { class: "btn ghost", text: "Il m'a prévenu", onclick: () => { p.connectedAt = new Date().toISOString(); save(); toast(p.name + " est noté comme connecté."); render(); } })
+        h("button", { class: "btn ghost", text: "Modifier", onclick: () => go("programEdit", { id: p.id }) }),
+        h("button", { class: "btn ghost", text: "Créer le cycle suivant", onclick: () => { p.draft = buildNextCycle(p); save(); go("draft", { id: p.id }); } }),
+        h("button", { class: "btn primary", text: "Envoyer le programme", onclick: () => sendProgram(p) })
       ])
     ]),
     h("section", null, [
@@ -1484,26 +1537,8 @@ VIEWS.coachPax = function (params) {
         h("button", { class: "btn ghost", text: "Importer un test pour " + p.name.split(" ")[0], onclick: () => pickFile(p.id) })
       ])
     ]),
-    p.draft ? h("section", null, [
-      h("h2", { text: p.draft.kind === "cycle" ? "Cycle suivant proposé" : p.draft.kind === "suite" ? "Programme suivant proposé" : "Programme proposé d'après le test" }),
-      h("p", { class: "hint", text: "Préparé automatiquement le " + frDate(p.draft.createdAt) + ". Rien n'est envoyé sans toi." }),
-      h("div", { class: "row" }, [h("button", { class: "btn primary", text: "Voir et valider", onclick: () => go("draft", { id: p.id }) })])
-    ]) : null,
-    h("section", null, [
-      h("h2", { text: "Programme" }),
-      h("p", { class: "hint", text: p.programSentAt ? (p.programDirty ? "Modifié depuis le dernier envoi du " + frDate(p.programSentAt) : "Envoyé le " + frDate(p.programSentAt)) : "Jamais envoyé" }),
-      field("Message joint au programme", area(p.messageDraft || "", v => { p.messageDraft = v.slice(0, 1000); save(); }, 3), "Il s'affiche sur l'accueil de ton pax quand il ouvre le programme."),
-      h("div", { class: "row" }, [
-        h("button", { class: "btn ghost", text: "Modifier", onclick: () => go("programEdit", { id: p.id }) }),
-        h("button", { class: "btn ghost", text: "Créer le cycle suivant", onclick: () => { p.draft = buildNextCycle(p); save(); go("draft", { id: p.id }); } }),
-        h("button", { class: "btn primary", text: "Envoyer le programme", onclick: () => sendProgram(p) })
-      ])
-    ]),
-    pend.length ? h("section", null, [h("h2", { text: "Progressions à valider" }),
-      pend.length > 1 ? h("button", { class: "btn primary", text: "Tout valider (" + pend.length + ")", onclick: () => {
-        pend.forEach(pr => { applyProposal(p, pr, null); pr.status = "accepted"; p.decided.push(pr.key); });
-        save(); toast("Tout est validé. Pense à renvoyer le programme."); render();
-      } }) : null].concat(pend.map(pr => proposalCard(p, pr)))) : null,
+    ],
+    historique: () => [
     h("section", null, [
       h("h2", { text: "Séances" }),
       p.sessions.length ? h("nav", { class: "menu" }, p.sessions.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 12).map(s =>
@@ -1516,15 +1551,33 @@ VIEWS.coachPax = function (params) {
       h("li", { text: shortDate(x.date) + ", " + x.zone + (x.intensity !== null ? ", " + x.intensity + "/10" : "") + (x.context ? ", " + x.context : "") + (x.comment ? ". " + x.comment : "") })))]) : null,
     p.measures.length ? h("section", null, [h("h2", { text: "Mesures" }), measureTrend(p), h("ul", { class: "list" }, p.measures.slice().reverse().slice(0, 10).map(m =>
       h("li", { text: shortDate(m.date) + " : " + [m.poids ? m.poids + " kg" : "", m.tour ? "taille " + m.tour + " cm" : "", m.pouls ? "pouls " + m.pouls : ""].filter(Boolean).join(", ") })))]) : null,
+    ],
+    profil: () => [
+    h("section", null, [
+      h("h2", { text: "Connexion" }),
+      h("p", { class: p.connectedAt ? "" : "hint", text: p.connectedAt ? "Connecté depuis le " + frDate(p.connectedAt) + "." : (p.invitedAt ? "Invitation envoyée le " + frDate(p.invitedAt) + ". Il te préviendra sur WhatsApp une fois l'app installée." : "Pas encore invité.") }),
+      h("div", { class: "row" }, [
+        h("button", { class: p.connectedAt ? "btn ghost" : "btn primary", text: p.invitedAt ? "Renvoyer l'invitation" : "Inviter sur WhatsApp", onclick: () => sendInvite(p) }),
+        p.connectedAt ? null : h("button", { class: "btn ghost", text: "Il m'a prévenu", onclick: () => { p.connectedAt = new Date().toISOString(); save(); toast(p.name + " est noté comme connecté."); render(); } })
+      ])
+    ]),
     h("section", null, [
       h("h2", { text: "Contact" }),
       field("WhatsApp de " + p.name, input("tel", p.phone ? "+" + p.phone : "", v => { let d = v.replace(/[^\d+]/g, ""); if (d.startsWith("0")) d = "33" + d.slice(1); p.phone = d.replace(/\D/g, "").slice(0, 15); save(); }, { inputmode: "tel", placeholder: "+33 6 12 34 56 78" })),
       h("button", { class: "btn ghost", text: "Écrire sur WhatsApp", onclick: () => openWhatsApp(p.phone, "") })
     ]),
     h("section", null, [h("h2", { text: "Notes privées" }), h("p", { class: "hint", text: "Jamais envoyées au pax." }), notes]),
+    h("section", null, [h("h2", { text: "Notes privées" }), h("p", { class: "hint", text: "Jamais envoyées au pax." }), notes]),
     h("button", { class: "link danger", text: "Supprimer ce pax et ses données", onclick: () => confirmSheet("Supprimer " + p.name + " ?", "Son programme, ses rapports, ses tests et tes notes seront effacés de ce téléphone.", "Supprimer", () => {
       S.coach.pax = S.coach.pax.filter(x => x.id !== p.id); save(); back();
     }, true) })
+    ]
+  };
+  return screen(p.name, p.lastReportAt ? "Dernier rapport le " + frDate(p.lastReportAt) : "Aucun rapport reçu", [
+    stepsLine(p),
+    actionCard(p, st, setTab),
+    tabBar(tab, setTab, { programme: pend.length + (p.draft ? 1 : 0), historique: 0 }),
+    h("div", { class: "pane", role: "tabpanel" }, panes[tab]())
   ]);
 };
 
