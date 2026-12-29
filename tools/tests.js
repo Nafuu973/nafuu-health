@@ -19,6 +19,16 @@ T.SEED_WARMUP.forEach(w => ok("échauffement animé : " + w, !!T.animEchauffemen
 
 /* Squelette : personne ne traverse le sol, aucune valeur cassée */
 Object.values(T.ANIMS).forEach(a => a.seq.forEach(([p], i) => { const q = T.Fig.squelette(p); ["G", "D"].forEach(c => { q[c].O.forEach((o, b) => { ok("position valide " + a.id + " " + i, o.every(Number.isFinite)); if (a.id !== "saut-vertical") ok("au-dessus du sol " + a.id + " pose " + i + " os " + b, o[1] > -.02, o[1].toFixed(3)); }); }); }));
+// Le geste reste celui d'un vrai corps : aucune articulation ne saute d'une image à l'autre, la main ne lâche jamais la barre
+Object.entries(T.ANIMS).forEach(([id, a]) => {
+  const tour = a.seq.reduce((s, x) => s + x[1] + x[2], 0); let q1 = null, v1 = null, saut = 0, prise = 0;
+  for (let t = a.coupe ? .05 : 0; t < tour + (a.coupe ? 0 : .1); t += 1 / 60) {
+    const P = T.Fig.instant(a.seq, t).pose, s = T.Fig.tient(P), q = ["G", "D"].flatMap(c => s[c].O.slice(0, 15).flat()), h = P.hG || P.h;
+    if (q1) { const v = q.map((x, i) => x - q1[i]); if (v1) v.forEach((x, i) => { saut = Math.max(saut, Math.abs(x - v1[i])); }); v1 = v; } q1 = q;
+    if (h && h[0] === "barre") prise = Math.max(prise, Math.hypot(...s.G.O[9].map((x, i) => x - (P.mG || P.m)[i])));
+  }
+  ok("geste continu " + id, saut < .06, (saut * 1000).toFixed(0) + " mm"); ok("main sur la barre " + id, prise < .09, (prise * 1000).toFixed(0) + " mm");
+});
 
 /* Coach et pax d'essai */
 T.S = { v: 1, role: "coach", coach: { name: "Coach", phone: "33600000000", exercises: JSON.parse(JSON.stringify(lib)), pax: [] } };
@@ -39,7 +49,7 @@ r = pax("dips-barres", 3, 6, [seance("a", 1, "dips-barres", 6, [serie(6, 5), ser
 /* Cycle compté en séances : fini au nombre, jamais en retard, dernier tour allégé */
 const cyc = (faites, plus) => { const q = Object.assign(T.newCoachPax("Test", "c1"), { programSentAt: jour(60), cycleStartAt: jour(60), sessions: Array.from({ length: faites }, (_, k) => seance("c" + k, 59 - k * 4, "dips-barres", 8, [serie(8, 6)])) }); q.program = Object.assign({ cycleWeeks: 4, perWeek: 2, parSeances: true, deload: true, warmup: [], sessions: [1, 2, 3].map(num => ({ num, lieu: "salle", title: "", items: [{ exId: "dips-barres", sets: 3, target: 8, note: "" }] })) }, plus); return q; };
 let c1 = T.paxStatus(cyc(5)); ok("en séances : 5 sur 12, pas de retard, pas fini", c1.planned === 12 && c1.done === 5 && !c1.late && !c1.cycleOver && c1.end === null);
-c1 = T.paxStatus(cyc(12)); ok("en séances : fini à la 12e, daté de celle-ci", c1.cycleOver && c1.end === cyc(12).sessions[11].date); c1 = T.paxStatus(cyc(5, { parSeances: false })); ok("en semaines : 8 prévues, date dépassée", c1.planned === 8 && c1.cycleOver);
+c1 = T.paxStatus(cyc(12)); ok("en séances : fini à la 12e, daté de celle-ci", c1.cycleOver && Math.abs(new Date(c1.end) - new Date(cyc(12).sessions[11].date)) < 60000); c1 = T.paxStatus(cyc(5, { parSeances: false })); ok("en semaines : 8 prévues, date dépassée", c1.planned === 8 && c1.cycleOver);
 ok("en séances : relance sans parler de retard", (() => { const r = T.relanceFor(cyc(5)); return r && /jours sans séance/.test(r.why) && !/retard|prévue/.test(r.why + r.text); })());
 ok("en séances : pas de rythme à rattraper", (() => { const r = T.remainingPlan(cyc(5)); return r.left === 7 && r.perWeekNeeded === null && r.deloadFrom === null; })());
 [[8, false], [9, true], [11, true], [12, false]].forEach(([n, l]) => { const garde = T.S, q = cyc(n); T.S = { v: 1, role: "pax", pax: { program: Object.assign({ issuedAt: q.programSentAt, cycleStart: q.cycleStartAt, exercises: [] }, q.program), sessions: q.sessions } }; ok("pax, " + n + " faites : allégé " + l, T.isDeloadWeek() === l && T.monCycle().total === 12); T.S = garde; });

@@ -1,253 +1,239 @@
-"""Sculpte le corps anatomique de l'app et l'écrit dans docs/corps.bin.
+"""Fabrique le corps de l'app et l'écrit dans docs/corps.bin.
 
-Usage : python3 tools/modele/corps.py      (dépendances : numpy, scikit-image)
-Tout est calculé ici, aucune image ni modèle extérieur. À relancer seulement pour changer le corps.
+Usage : python3 tools/modele/corps.py DOSSIER [SORTIE]
+  DOSSIER : le dossier makehuman/data du projet MakeHuman (https://github.com/makehumancommunity/makehuman).
+  Dépendances : numpy, scipy, scikit-image, numba. À relancer seulement pour changer le corps.
 
-Un corps = des volumes (os, masse) + des muscles, chacun décrit par des points de contrôle.
-Chaque point porte : position au repos (mètres), épaisseur, largeur, et l'os qui l'entraîne.
-Seule la moitié gauche (x > 0) est écrite ; l'app fabrique la droite en miroir.
+Source du corps : maillage de base, formes et poids d'articulation de MakeHuman, publiés sous licence CC0 1.0
+(domaine public ; voir LICENSE.md, section C, et l'en-tête de chaque fichier .target). Leur code n'est pas repris.
+
+Étapes : 1. corps neutre, yeux fermés ; 2. mise au squelette de l'app ; 3. cheveux, short, chaussures ;
+4. les muscles de formes.py sont projetés sur la peau ; 5. écriture. Le script affiche la table J à reporter dans figure.js.
+Seule la moitié gauche est écrite ; l'app fabrique la droite en miroir.
 """
-import gzip
-import struct
+import json
+import sys
 from pathlib import Path
 
 import numpy as np
+import scipy.sparse as sp
+from scipy.interpolate import PchipInterpolator as PI
+from scipy.sparse.csgraph import connected_components
 from skimage.measure import marching_cubes
 
-SORTIE = Path(__file__).resolve().parents[2] / "docs" / "corps.bin"
-PAS = 0.0088
+from formes import FORMES, repere as repere_forme
+from maillage import aretes, boucles, catmull, ecrit, ferme, laplace, lisse01, normales, ouverture, range_
 
-OS = ["bassin", "lombes", "dorsales", "thorax", "cou", "tete", "clavicule", "bras", "avantbras", "main", "doigts", "cuisse", "jambe", "pied", "orteils"]
+if len(sys.argv) < 2: sys.exit(__doc__)
+D = Path(sys.argv[1])
+SORTIE = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parents[2] / "docs" / "corps.bin"
+
+
+# ---------------------------------------------------------------- lecture de MakeHuman
+def obj():
+    V, G, g = [], {}, None
+    for l in open(D/"3dobjs/base.obj"):
+        p = l.split()
+        if not p: continue
+        if p[0] == "v": V.append([float(x) for x in p[1:4]])
+        elif p[0] == "g": g = p[1]
+        elif p[0] == "f": G.setdefault(g, []).append([int(q.split("/")[0]) - 1 for q in p[1:]])
+    return np.array(V), G
+def cible(V, nom, k):
+    f = D/"targets"/(nom + ".target"); 
+    for l in open(f):
+        if l[0] == "#" or not l.strip(): continue
+        p = l.split(); V[int(p[0])] += k * np.array([float(x) for x in p[1:4]])
+def joint(V, G, n): return V[np.unique(np.concatenate([np.array(f) for f in G["joint-" + n]]))].mean(0)
+def poids(): return json.load(open(D/"rigs/default_weights.mhw"))["weights"]
+
+
+# ---------------------------------------------------------------- corps neutre
+OS = ["bassin","lombes","dorsales","thorax","cou","tete","clavicule","bras","avantbras","main","doigts","cuisse","jambe","pied","orteils","doigts2","pouce","index","index2","annulaire","annulaire2","auriculaire","auriculaire2","pouce2"]
+DOIGTS = {2: "index", 3: "doigts", 4: "annulaire", 5: "auriculaire"}
 IDX = {n: i for i, n in enumerate(OS)}
-Z = (0, 0, 1)
-X = (1, 0, 0)
-Y = (0, 1, 0)
-MAINN = (0.819, 0.574, 0)
-FORMES = []
+JR = np.array([[0,.96,0],[0,1.04,-.02],[0,1.16,-.025],[0,1.28,-.03],[0,1.475,-.03],[0,1.60,-.01],[.03,1.45,0],[.185,1.435,-.01],[.351,1.197,-.004],[.502,.981,.002],[.566,.889,.006],[.098,.92,0],[.107,.50,.004],[.108,.095,-.014],[.117,.022,.105]] + [[0,0,0]] * 9, float)
+nor = lambda a: a / np.linalg.norm(a)
+def perp(v, d): return nor(v - np.dot(v, d) * d)
+
+V, G = obj()
+for r in ("caucasian", "african", "asian"): cible(V, f"macrodetails/{r}-male-young", 1 / 3)
+for s in ("left","right"):
+    cible(V, f"expression/units/caucasian/eye-{s}-closure", 1.0)
+cible(V, "mouth/mouth-angles-up", .45)
+MUS = .85
+cible(V, "macrodetails/universal-male-young-averagemuscle-averageweight", 1 - MUS); cible(V, "macrodetails/universal-male-young-maxmuscle-averageweight", MUS)
+corps = np.unique(np.concatenate([np.array(f) for f in G["body"]])); y0 = V[corps][:, 1].min(); k = 1.80 / (V[corps][:, 1].max() - y0)
+Jm = lambda n: (joint(V, G, n) - [0, y0, 0]) * k
+A = {n: Jm(n) for n in ("l-shoulder","l-elbow","l-hand","l-finger-3-1","l-finger-2-1","l-finger-5-1","l-finger-3-2","l-finger-3-3","l-finger-3-4","l-finger-1-1","l-finger-1-2","l-finger-1-3","l-finger-1-4","l-upper-leg","l-knee","l-ankle","l-foot-1","l-foot-2","l-clavicle","neck","head","head-2","l-eye") + tuple(f"l-finger-{d}-{q}" for d in (2, 3, 4, 5) for q in (1, 2))}
+V = (V - [0, y0, 0]) * k
+nB = len(corps); V = V[:13380]; Q = np.array([f for f in G["body"] if len(f) == 4])
+
+# ---- poids : os MakeHuman -> os de l'app
+P0 = poids(); W = {}
+def add(o, nom, f=1.0, m=None):
+    a = W.setdefault(o, np.zeros(13380))
+    for i, w in P0.get(nom, []):
+        if i < 13380: a[i] += w * f if m is None else w * m[i]
+y = V[:, 1]
+tronc = np.zeros(13380)
+for n in P0:
+    if n in ("root",) or n.startswith(("spine", "pelvis", "breast")):
+        for i, w in P0[n]:
+            if i < 13380: tronc[i] += w
+a, b, c = lisse01(y, .985, 1.075), lisse01(y, 1.09, 1.20), lisse01(y, 1.20, 1.34)
+W["bassin"], W["lombes"], W["dorsales"], W["thorax"] = tronc * (1 - a), tronc * a * (1 - b), tronc * a * b * (1 - c), tronc * a * b * c
+for n in P0:
+    if n.startswith("neck"): add("cou", n)
+    elif n == "head" or n.startswith(("jaw","eye.","levator","oculi","orbic","oris","risor","special","temporalis","tongue")): add("tete", n)
+for s in (".L", ".R"):
+    pre = "" if s == ".L" else "R:"
+    for n, o in [("clavicle","clavicule"),("shoulder01","clavicule"),("upperarm01","bras"),("upperarm02","bras"),("lowerarm01","avantbras"),("lowerarm02","avantbras2"),("wrist","main"),("metacarpal2","main"),("metacarpal3","main"),("metacarpal4","main"),("metacarpal1","main"),
+                 ("finger1-1","pouce"),("finger1-2","pouce2"),("finger1-3","pouce2"),("upperleg01","cuisse"),("upperleg02","cuisse"),("lowerleg01","jambe"),("lowerleg02","jambe"),("foot","pied")]: add(pre + o, n + s)
+    for d in range(2, 6):
+        add(pre + DOIGTS[d], f"finger{d}-1{s}"); add(pre + DOIGTS[d] + "2", f"finger{d}-2{s}"); add(pre + DOIGTS[d] + "2", f"finger{d}-3{s}")
+    for d in range(1, 6):
+        for ph in range(1, 4): add(pre + "orteils", f"toe{d}-{ph}{s}")
+noms = list(W); M = np.stack([W[n] for n in noms], 1); M /= M.sum(1)[:, None]
+
+# ---- mise au squelette de l'app : chaque os tourne, s'allonge et se place
+def repere(d, r): d = nor(d); r = perp(r, d); return np.stack([d, r, np.cross(d, r)], 1)
+def transf(s0, sd, sr, t0, td, tr, sl=1.0, st=1.0):
+    R = repere(td, tr) @ np.diag([sl, st, st]) @ repere(sd, sr).T; return R, t0 - R @ s0
+J = {o: JR[IDX[o]].copy() for o in OS}
+X, Y, Z = np.eye(3)
+TR = {"bassin": (np.eye(3), np.array([0, -.030, .006])), "lombes": (np.eye(3), np.array([0, -.020, .006])), "dorsales": (np.eye(3), np.array([0, -.010, .002])), "thorax": (np.eye(3), np.array([0, 0, -.006]))}
+TR["cou"] = (np.eye(3), np.array([0, -.012, -.014])); TR["tete"] = (np.eye(3), np.array([0, -.014, -.022]))
+ep, co, po = A["l-shoulder"], A["l-elbow"], A["l-hand"]
+fl = perp(po - co, nor(co - ep))  # sens de la flexion du coude
+TR["clavicule"] = (np.eye(3), J["bras"] - ep)
+dl = lambda a, b, c, d: np.linalg.norm(c - d) / np.linalg.norm(a - b)
+TR["bras"] = transf(ep, co - ep, fl, J["bras"], J["avantbras"] - J["bras"], Z, dl(ep, co, J["bras"], J["avantbras"]))
+hd = A["l-finger-3-1"] - po; trav = A["l-finger-2-1"] - A["l-finger-5-1"]; hd0 = J["doigts"] - J["main"]
+sf = dl(co, po, J["avantbras"], J["main"]); fd, fd0 = po - co, J["main"] - J["avantbras"]
+# torsion entre coude et poignet, répartie le long de l'avant-bras
+Rf = repere(fd0, Z) @ repere(fd, perp(ep - co, nor(fd))).T
+Rh = repere(hd0, Z) @ repere(hd, trav).T
+va, vb = perp(Rf @ trav, nor(fd0)), perp(Rh @ trav, nor(fd0)); ang = np.degrees(np.arctan2(np.dot(np.cross(va, vb), nor(fd0)), va @ vb))
+def rotd(u, deg):
+    u = nor(u); K = np.array([[0, -u[2], u[1]], [u[2], 0, -u[0]], [-u[1], u[0], 0]]); t = np.radians(deg); return np.eye(3) + np.sin(t) * K + (1 - np.cos(t)) * K @ K
+def seg(R, s0, t0, d0, sl): # rotation + allongement le long de d0
+    d0 = nor(d0); S = np.eye(3) + (sl - 1) * np.outer(d0, d0); R = S @ R; return R, t0 - R @ s0
+TR["avantbras"] = seg(rotd(fd0, ang * .25) @ Rf, co, J["avantbras"], fd0, sf); TR["avantbras2"] = seg(rotd(fd0, ang * .8) @ Rf, co, J["avantbras"], fd0, sf)
+sm = np.linalg.norm(hd0) / np.linalg.norm(hd)
+TR["main"] = (Rh, J["main"] - Rh @ po)
+J["doigts"] = Rh @ A["l-finger-3-1"] + TR["main"][1]
+# doigts : on les laisse dans leur légère flexion naturelle
+pose_main = lambda n: Rh @ A[n] + TR["main"][1]
+for o in OS[15:] + ["doigts"]: TR[o] = TR["main"]
+for d, o in DOIGTS.items(): J[o], J[o + "2"] = pose_main(f"l-finger-{d}-1"), pose_main(f"l-finger-{d}-2")
+J["pouce"], J["pouce2"] = pose_main("l-finger-1-1"), pose_main("l-finger-1-2")
+ha, ge, ch, or1, or2 = A["l-upper-leg"], A["l-knee"], A["l-ankle"], A["l-foot-1"], A["l-foot-2"]
+TR["cuisse"] = transf(ha, ge - ha, Z, J["cuisse"], J["jambe"] - J["cuisse"], Z, dl(ha, ge, J["cuisse"], J["jambe"]), .97)
+TR["jambe"] = transf(ge, ch - ge, Z, J["jambe"], J["pied"] - J["jambe"], Z, dl(ge, ch, J["jambe"], J["pied"]), .97)
+fp = or1 - ch; fp[1] = 0
+Rp = repere(np.array([.06, 0, 1.]), Y) @ repere(fp, Y).T; pied = np.array([J["pied"][0], ch[1], J["pied"][2]]); TR["pied"] = (Rp, pied - Rp @ ch); TR["orteils"] = TR["pied"]
+J["orteils"] = Rp @ or1 + TR["pied"][1]
+MX = np.diag([-1, 1, 1])
+for o in list(TR): R, t = TR[o]; TR["R:" + o] = (MX @ R @ MX, MX @ t)
+Vn = np.zeros_like(V)
+for i, n in enumerate(noms):
+    R, t = TR[n]; Vn += M[:, i:i + 1] * (V @ R.T + t)
+V = Vn
+J = np.array([J[o] for o in OS])
 
 
-LARGE, EPAIS = 1.24, 1.04
+# ---------------------------------------------------------------- visage, cheveux, short, chaussures
+N = normales(V, Q); hv = np.where(V[:, 1] > 1.5)[0]; cache = np.zeros(len(V), bool); cache[hv] = ouverture(V[hv], N[hv], V, Q, .5, 128) < .06; Q = Q[~cache[Q].any(1)]
+u, _, _ = aretes(Q); nc, lab = connected_components(sp.coo_matrix((np.ones(len(u)), (u[:, 0], u[:, 1])), (len(V),) * 2), directed=False); Q = Q[lab[Q[:, 0]] == np.bincount(lab[Q[:, 0]]).argmax()]
+Q = np.concatenate([Q, np.array([f for l in boucles(Q) for f in ferme(V, l)])])
+pied = (V[:, 1] < .066) & (V[:, 2] < .25); Q = Q[~pied[np.where(Q >= 0, Q, Q[:, :1])].all(1)]
+ut = np.unique(Q[Q >= 0]); re_ = -np.ones(len(V) + 1, int); re_[ut] = np.arange(len(ut)); Q = np.where(Q >= 0, re_[Q], -1); V, M = V[ut], M[ut]
+Lp = laplace(len(V), Q); x, y, zz = V.T; dv = (zz > .03) & (y > 1.52)
+yeux = np.exp(-(((np.abs(x) - .031) / .022) ** 2 + ((y - 1.667) / .016) ** 2) * .9) * dv; bouche = np.exp(-((x / .034) ** 2 + ((y - 1.598) / .016) ** 2) * .8) * dv; nez = np.exp(-((x / .018) ** 2 + ((y - 1.632) / .024) ** 2) * .7) * (zz > .06)
+m = np.clip(.10 * dv + .34 * yeux + .26 * bouche - .2 * nez, 0, 1)[:, None]
+# poitrine : pas de détail inutile
+m = np.maximum(m, (.8 * np.exp(-(((np.abs(x) - .105) / .03) ** 2 + ((y - 1.30) / .03) ** 2)) * (zz > .05))[:, None])
+# sous le short, le tissu lisse les creux
+sh = lisse01(y, .64, .74) * (1 - lisse01(y, .99, 1.02)) * (np.abs(x) < .26); m = np.maximum(m, (sh * .5 + .5 * sh * np.exp(-(x / .045) ** 2) * lisse01(y, .80, .84))[:, None])
+for _ in range(26): V = V * (1 - .6 * m) + (Lp @ V) * .6 * m
+def cheveux(V):
+    x, y, z = np.abs(V[:, 0]), V[:, 1], V[:, 2]; t = np.degrees(np.arctan2(x, z - .035))
+    b = PI([0, 22, 40, 54, 64, 73, 84, 98, 114, 135, 158, 180], [1.741, 1.740, 1.736, 1.724, 1.697, 1.676, 1.690, 1.703, 1.672, 1.624, 1.602, 1.598])(t); return np.where(y > 1.55, (y - b) * .9, -1)
+def sourcils(V):
+    x, y, z = np.abs(V[:, 0]), V[:, 1], V[:, 2]; c = 1.6868 + .0045 * np.sin(np.clip((x - .014) / .040, 0, 1) * np.pi * .8); e = np.interp(x, [.013, .020, .040, .055], [.0022, .0036, .0030, .0008]); return np.where((z > .04) & (y > 1.6) & (x > .012) & (x < .056), (e - np.abs(y - c)) * 1.0, -1)
+def short(V):
+    y = V[:, 1]; return np.where((np.abs(V[:, 0]) < .27) & (y > .5) & (y < 1.2), np.minimum(1.012 - y, y - (.655 + .012 * lisse01(np.abs(V[:, 0]), .04, .16))), -1)
+def chaussure(pas=.0046):
+    kz = np.array([-.092, -.075, -.045, 0, .045, .09, .125, .16, .19, .208]); kw = np.array([.022, .034, .037, .0345, .0385, .046, .0480, .045, .037, .023]); kh = np.array([.074, .090, .088, .088, .084, .066, .053, .045, .038, .028])
+    w, h = PI(kz, kw), PI(kz, kh)
+    X, Y, Z = np.meshgrid(np.arange(.04, .20, pas), np.arange(-.012, .125, pas), np.arange(-.115, .23, pas), indexing="ij")
+    zc = np.clip(Z, kz[0], kz[-1]); W, H = w(zc), h(zc); sem = 1 + .055 * (1 - lisse01(Y, .016, .022)); cx = .110 + .05 * (Z + .014) + .004 * np.sin(np.clip((Z - .02) / .19, 0, 1) * np.pi)
+    a = np.abs(X - cx) / (W * sem); b = np.abs(Y - H * .5) / (H * .5); bout = np.maximum(np.maximum(kz[0] - Z, Z - kz[-1]), 0) / .012
+    r = (a ** 2.5 + b ** 3.2 + bout ** 2.2) ** (1 / 2.6) - 1
+    v, t, _, _ = marching_cubes(r * .03, 0, spacing=(pas,) * 3); v += [.04, -.012, -.115]
+    n = len(v); E = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]); A = sp.coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (n, n)).tocsr(); A.data[:] = 1; L = sp.diags(1 / np.asarray(A.sum(1)).ravel()) @ A
+    for _ in range(9): v = .5 * v + .5 * (L @ v)
+    v[:, 1] = np.maximum(v[:, 1] - v[:, 1].min(), 0)
+    c = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); N = np.zeros_like(v)
+    for i in range(3): np.add.at(N, t[:, i], c)
+    N /= np.linalg.norm(N, axis=1)[:, None]
+    if (N * (v - v.mean(0))).sum() < 0: t = t[:, ::-1]; N = -N
+    P = np.zeros((n, len(OS))); o = lisse01(v[:, 2], .085, .135); P[:, OS.index("pied")] = 1 - o; P[:, OS.index("orteils")] = o
+    return v, N, t, P
 
 
-def F(muscle, n, pts, k=0.009):
-    """pts : (x, y, z, épaisseur selon n, largeur, os ou {os: poids})"""
-    P = np.array([p[:3] for p in pts], float)
-    R = np.array([p[3:5] for p in pts], float) * ((EPAIS, LARGE) if muscle else (1, 1))
-    W = np.zeros((len(pts), len(OS)))
-    for i, p in enumerate(pts):
-        w = p[5] if isinstance(p[5], dict) else {p[5]: 1}
-        for o, v in w.items():
-            W[i, IDX[o]] = v
-    FORMES.append(dict(m=muscle, n=np.array(n, float), P=lisse(P), R=np.maximum(lisse(R), .004), W=np.clip(lisse(W, False), 0, 1), k=k))
-
-
-def lisse(A, courbe=True, n=5):
-    """Passe une courbe par les points de contrôle : pas de pli visible sur les muscles."""
-    B = np.vstack([2 * A[0] - A[1], A, 2 * A[-1] - A[-2]])
-    out = []
-    for i in range(1, len(B) - 2):
-        for j in range(n):
-            t = j / n
-            a, b, c, d = B[i - 1], B[i], B[i + 1], B[i + 2]
-            out.append(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3) if courbe else b + (c - b) * t)
-    return np.array(out + [A[-1]])
-
-
-# ---------------------------------------------------------------- volumes de base
-F(0, Z, [(0, .865, -.005, .070, .100, "bassin"), (0, .93, -.010, .096, .146, "bassin"), (0, 1.00, -.007, .092, .143, "bassin"),
-         (0, 1.08, -.002, .083, .128, {"bassin": .35, "lombes": .65}), (0, 1.16, -.002, .085, .126, {"lombes": .5, "dorsales": .5}),
-         (0, 1.25, -.006, .097, .137, {"dorsales": .5, "thorax": .5}), (0, 1.34, -.010, .108, .147, "thorax"),
-         (0, 1.41, -.018, .097, .140, "thorax"), (0, 1.46, -.026, .066, .105, "thorax")], .03)
-F(0, Z, [(0, 1.45, -.028, .052, .058, {"thorax": .7, "cou": .3}), (0, 1.52, -.014, .050, .052, "cou"), (0, 1.59, -.002, .050, .052, {"cou": .4, "tete": .6})], .03)
-F(0, Z, [(0, 1.655, .000, .080, .064, "tete"), (0, 1.695, -.002, .092, .072, "tete"), (0, 1.715, -.004, .086, .070, "tete")], .03)
-F(0, Z, [(0, 1.585, .046, .034, .036, "tete"), (0, 1.63, .052, .040, .048, "tete"), (0, 1.69, .058, .036, .050, "tete")], .03)
-F(0, Z, [(0, 1.672, .090, .008, .007, "tete"), (0, 1.638, .100, .012, .011, "tete")], .012)
-F(0, X, [(.072, 1.665, -.004, .006, .018, "tete"), (.071, 1.635, .000, .005, .012, "tete")], .006)
-# bras
-F(0, Z, [(.150, 1.440, -.012, .040, .036, {"clavicule": .7, "thorax": .3}), (.185, 1.432, -.010, .044, .040, {"clavicule": .45, "bras": .55}), (.215, 1.392, -.008, .038, .037, "bras"),
-         (.270, 1.313, -.006, .036, .034, "bras"), (.330, 1.227, -.004, .029, .029, "bras"), (.351, 1.197, -.004, .030, .031, {"bras": .5, "avantbras": .5}),
-         (.375, 1.163, 0, .034, .034, "avantbras"), (.430, 1.084, 0, .028, .029, "avantbras"), (.488, 1.001, 0, .019, .023, "avantbras"), (.502, .981, 0, .018, .024, {"avantbras": .5, "main": .5})], .02)
-F(0, MAINN, [(.502, .981, .002, .017, .024, {"avantbras": .4, "main": .6}), (.527, .945, .004, .016, .035, "main"), (.555, .905, .006, .015, .040, "main"), (.566, .889, .006, .013, .039, {"main": .5, "doigts": .5}),
-             (.586, .861, .006, .012, .037, "doigts"), (.612, .824, .004, .009, .030, "doigts")], .012)
-F(0, MAINN, [(.518, .950, .028, .013, .014, "main"), (.530, .920, .050, .012, .012, "main"), (.543, .893, .060, .010, .010, "main")], .012)
-# clavicule, sternum
-F(0, Z, [(.012, 1.452, .058, .010, .010, "thorax"), (.085, 1.468, .050, .009, .009, {"thorax": .5, "clavicule": .5}), (.165, 1.474, .010, .010, .010, "clavicule")], .010)
-# jambe
-F(0, Z, [(.088, .935, 0, .072, .066, {"bassin": .7, "cuisse": .3}), (.094, .86, 0, .074, .070, {"bassin": .15, "cuisse": .85}), (.100, .72, .000, .065, .063, "cuisse"), (.104, .58, .004, .052, .051, "cuisse"),
-         (.105, .50, .008, .046, .045, {"cuisse": .5, "jambe": .5}), (.106, .43, -.002, .044, .044, "jambe"), (.107, .34, -.012, .042, .041, "jambe"), (.108, .18, -.012, .026, .026, "jambe"), (.108, .095, -.014, .027, .028, {"jambe": .6, "pied": .4})], .02)
-F(0, Z, [(.105, .528, .040, .016, .018, {"cuisse": .7, "jambe": .3}), (.105, .492, .044, .014, .019, {"cuisse": .5, "jambe": .5}), (.105, .440, .034, .010, .012, "jambe")], .010)
-F(0, Y, [(.108, .048, -.052, .034, .026, "pied"), (.109, .058, -.012, .040, .030, "pied"), (.112, .048, .045, .032, .034, "pied"), (.117, .028, .105, .019, .042, {"pied": .6, "orteils": .4}), (.120, .020, .150, .013, .040, "orteils"), (.121, .017, .172, .010, .034, "orteils")], .016)
-
-# ---------------------------------------------------------------- muscles
-PEC, DA, DL, DP, BI, TRI, AVB, TS, TM, DOR, ERE, ABD, OBL, DEN, FES, MFE, QUA, ISC, ADD, MOL, PSO, TIB = range(1, 23)
-C, B, T3 = "clavicule", "bras", "thorax"
-CB = {C: .35, B: .65}
-F(PEC, (.25, .1, 1), [(.030, 1.440, .066, .012, .018, T3), (.105, 1.425, .076, .024, .028, {T3: .8, C: .2}), (.178, 1.392, .042, .013, .016, CB)])
-F(PEC, (.2, 0, 1), [(.020, 1.385, .084, .013, .026, T3), (.095, 1.378, .094, .030, .036, T3), (.180, 1.378, .042, .014, .018, CB)])
-F(PEC, (.2, -.2, 1), [(.026, 1.330, .086, .010, .020, T3), (.092, 1.328, .090, .024, .032, T3), (.172, 1.364, .040, .012, .016, CB)])
-F(DA, (.3, .2, 1), [(.142, 1.470, .018, .014, .016, C), (.202, 1.418, .034, .028, .026, CB), (.262, 1.326, .014, .010, .011, B)])
-F(DL, (1, .7, 0), [(.180, 1.474, -.010, .014, .020, C), (.232, 1.424, -.008, .024, .026, CB), (.270, 1.324, -.004, .009, .012, B)])
-F(DP, (.3, .2, -1), [(.140, 1.462, -.052, .012, .016, C), (.202, 1.412, -.048, .026, .026, CB), (.262, 1.326, -.020, .010, .011, B)])
-F(BI, Z, [(.208, 1.392, .024, .012, .013, B), (.250, 1.336, .036, .025, .024, B), (.290, 1.280, .038, .027, .026, B), (.342, 1.205, .022, .010, .011, {B: .45, "avantbras": .55})])
-F(TRI, (0, 0, -1), [(.188, 1.386, -.036, .013, .014, B), (.243, 1.325, -.044, .028, .024, B), (.300, 1.250, -.038, .016, .018, B), (.350, 1.200, -.030, .010, .013, {B: .5, "avantbras": .5})])
-F(TRI, (.6, .4, -1), [(.232, 1.392, -.024, .012, .013, B), (.284, 1.326, -.030, .024, .021, B), (.338, 1.236, -.026, .010, .013, B)])
-F(AVB, (-.5, 0, 1), [(.334, 1.206, .010, .012, .014, {B: .4, "avantbras": .6}), (.386, 1.132, .016, .027, .024, "avantbras"), (.440, 1.064, .010, .016, .017, "avantbras"), (.494, .992, .004, .009, .011, "avantbras")])
-F(AVB, (1, .7, 0), [(.332, 1.244, .008, .010, .012, {B: .6, "avantbras": .4}), (.390, 1.166, .008, .024, .024, "avantbras"), (.446, 1.082, .004, .014, .017, "avantbras"), (.494, .996, .002, .008, .011, "avantbras")])
-F(TS, (0, .5, -1), [(.018, 1.575, -.044, .010, .012, "cou"), (.056, 1.508, -.048, .020, .022, {T3: .5, C: .3, "cou": .2}), (.108, 1.480, -.044, .020, .022, {C: .7, T3: .3}), (.168, 1.468, -.030, .010, .012, C)])
-F(TM, (0, .2, -1), [(.012, 1.425, -.112, .010, .026, T3), (.075, 1.430, -.112, .017, .026, {T3: .5, C: .5}), (.145, 1.452, -.062, .010, .014, C)])
-F(TM, (0, 0, -1), [(.012, 1.240, -.098, .007, .012, {"dorsales": .5, T3: .5}), (.040, 1.310, -.112, .012, .022, T3), (.092, 1.400, -.106, .012, .018, {T3: .5, C: .5})])
-F(DOR, (.35, 0, -1), [(.040, 1.085, -.078, .007, .022, "lombes"), (.092, 1.170, -.078, .016, .034, {"lombes": .4, "dorsales": .6}), (.130, 1.270, -.066, .027, .040, {"dorsales": .3, T3: .7}), (.160, 1.342, -.042, .024, .028, {T3: .6, B: .4}), (.205, 1.374, -.018, .009, .010, B)])
-F(DOR, (.2, 0, -1), [(.022, 1.235, -.100, .007, .020, {"dorsales": .5, T3: .5}), (.090, 1.292, -.100, .018, .030, T3), (.150, 1.345, -.052, .014, .018, {T3: .6, B: .4})])
-F(ERE, (0, 0, -1), [(.026, .975, -.090, .011, .014, "bassin"), (.032, 1.065, -.084, .021, .020, {"bassin": .3, "lombes": .7}), (.034, 1.155, -.086, .021, .020, {"lombes": .5, "dorsales": .5}), (.032, 1.260, -.100, .013, .016, {"dorsales": .5, T3: .5}), (.028, 1.400, -.112, .007, .010, T3)])
-F(OBL, (.45, 0, 1), [(.080, .985, .060, .008, .022, "bassin"), (.078, 1.075, .072, .012, .026, {"bassin": .3, "lombes": .7}), (.078, 1.160, .076, .012, .026, {"lombes": .4, "dorsales": .6}), (.080, 1.235, .080, .008, .020, {"dorsales": .5, T3: .5})])
-for y0, y1, z0, z1, w0, w1, r in ((.915, 1.055, .062, .074, "bassin", {"bassin": .4, "lombes": .6}, .026), (1.084, 1.122, .076, .078, "lombes", {"lombes": .6, "dorsales": .4}, .029),
-                                  (1.151, 1.189, .080, .083, {"lombes": .4, "dorsales": .6}, "dorsales", .030), (1.218, 1.254, .086, .088, {"dorsales": .6, T3: .4}, T3, .030)):
-    F(ABD, Z, [(.031, y0, z0, .011, r - .005, w0), (.033, (y0 + y1) / 2, (z0 + z1) / 2 + .002, .015, r, w0), (.033, y1, z1, .011, r - .004, w1)], .004)
-F(OBL, (1, 0, .45), [(.122, .985, .034, .010, .030, "bassin"), (.118, 1.060, .036, .017, .038, {"bassin": .4, "lombes": .6}), (.114, 1.140, .038, .016, .038, {"lombes": .5, "dorsales": .5}), (.118, 1.215, .042, .009, .026, {"dorsales": .6, T3: .4})])
-for y, x in ((1.335, .140), (1.300, .138), (1.265, .132), (1.232, .126)):
-    F(DEN, (1, 0, .3), [(x + .006, y + .016, -.004, .006, .009, T3), (x + .002, y + .002, .030, .011, .013, T3), (x - .014, y - .012, .060, .006, .009, T3)], .004)
-F(FES, (.2, 0, -1), [(.034, .985, -.074, .014, .030, "bassin"), (.082, .925, -.082, .046, .058, {"bassin": .72, "cuisse": .28}), (.112, .870, -.062, .036, .046, {"bassin": .4, "cuisse": .6}), (.150, .800, -.012, .010, .018, "cuisse")], .008)
-F(MFE, (1, 0, -.2), [(.104, 1.030, -.016, .010, .034, "bassin"), (.134, .985, -.012, .022, .038, {"bassin": .85, "cuisse": .15}), (.156, .905, -.004, .011, .018, {"bassin": .3, "cuisse": .7})])
-F(QUA, Z, [(.096, .925, .052, .010, .014, {"bassin": .5, "cuisse": .5}), (.104, .815, .066, .024, .027, "cuisse"), (.106, .700, .064, .026, .029, "cuisse"), (.105, .565, .042, .010, .015, "cuisse")])
-F(QUA, (1, 0, .5), [(.152, .872, .006, .012, .024, "cuisse"), (.152, .745, .026, .030, .036, "cuisse"), (.145, .630, .032, .024, .028, "cuisse"), (.126, .535, .032, .009, .013, "cuisse")])
-F(QUA, (-.7, 0, 1), [(.070, .760, .044, .012, .020, "cuisse"), (.070, .640, .044, .023, .026, "cuisse"), (.074, .575, .040, .023, .024, "cuisse"), (.086, .520, .036, .009, .012, {"cuisse": .7, "jambe": .3})])
-F(ISC, (.4, 0, -1), [(.098, .870, -.050, .012, .016, {"bassin": .3, "cuisse": .7}), (.122, .745, -.050, .030, .028, "cuisse"), (.130, .630, -.040, .024, .022, "cuisse"), (.136, .492, -.028, .009, .010, {"cuisse": .4, "jambe": .6})])
-F(ISC, (-.4, 0, -1), [(.080, .870, -.050, .012, .016, {"bassin": .3, "cuisse": .7}), (.076, .745, -.050, .029, .027, "cuisse"), (.076, .630, -.040, .024, .021, "cuisse"), (.074, .480, -.024, .009, .010, {"cuisse": .35, "jambe": .65})])
-F(ADD, (-1, 0, 0), [(.034, .892, .010, .014, .026, {"bassin": .6, "cuisse": .4}), (.046, .815, .004, .030, .042, "cuisse"), (.056, .720, .000, .024, .034, "cuisse"), (.070, .600, -.004, .010, .016, "cuisse")])
-F(MOL, (-.3, 0, -1), [(.086, .478, -.028, .010, .013, {"cuisse": .3, "jambe": .7}), (.080, .395, -.046, .031, .028, "jambe"), (.088, .305, -.040, .018, .021, "jambe"), (.104, .190, -.032, .008, .010, "jambe")])
-F(MOL, (.4, 0, -1), [(.124, .474, -.028, .010, .013, {"cuisse": .3, "jambe": .7}), (.132, .400, -.042, .027, .025, "jambe"), (.126, .322, -.036, .016, .018, "jambe"), (.110, .200, -.032, .008, .010, "jambe")])
-F(MOL, (0, 0, -1), [(.108, .300, -.030, .022, .034, "jambe"), (.108, .210, -.036, .013, .020, "jambe"), (.108, .110, -.046, .008, .009, {"jambe": .6, "pied": .4})])
-F(PSO, (0, 0, 1), [(.056, .985, .056, .008, .014, "bassin"), (.070, .925, .058, .014, .018, {"bassin": .7, "cuisse": .3}), (.076, .868, .042, .009, .013, "cuisse")])
-F(TIB, (.6, 0, 1), [(.120, .458, .020, .009, .012, "jambe"), (.126, .370, .018, .017, .019, "jambe"), (.118, .260, .012, .011, .013, "jambe"), (.102, .120, .012, .006, .008, {"jambe": .6, "pied": .4})])
-F(0, (.5, 0, 1), [(.014, 1.470, .044, .007, .008, T3), (.034, 1.530, .026, .010, .012, "cou"), (.054, 1.608, -.014, .008, .010, {"cou": .4, "tete": .6})])
-
-
-def repere(f):
-    """Axe et épaisseur en chaque point de contrôle, pour un volume sans pli."""
-    P = f["P"]
-    T = np.gradient(P, axis=0)
-    T /= np.linalg.norm(T, axis=1)[:, None]
-    n = f["n"] - (T @ f["n"])[:, None] * T
-    n /= np.linalg.norm(n, axis=1)[:, None]
-    return T, n
-
-
-def evalue(f, p):
-    """Distance approchée au volume, position t le long de l'axe, écart transversal signé."""
-    P, R = f["P"], f["R"]
-    if "T" not in f:
-        f["T"], f["N"] = repere(f)
-    prox = np.full(len(p), 1e9)
-    seg = np.zeros(len(p), int)
-    tt = np.zeros(len(p))
+# ---------------------------------------------------------------- muscles sur la peau
+def coord(f, p):
+    """Position le long du muscle (0 à 1), en travers (±1 au bord), et profondeur sous la peau."""
+    P, R = f["P"], f["R"]; T, Nn = repere_forme(f); prox = np.full(len(p), 1e9); seg = np.zeros(len(p), int); tt = np.zeros(len(p))
     for i in range(len(P) - 1):
-        ab = P[i + 1] - P[i]
-        t = np.clip(((p - P[i]) @ ab) / (ab @ ab), 0, 1)
-        e = np.linalg.norm(p - (P[i] + t[:, None] * ab), axis=1)
-        m = e < prox
-        prox[m], seg[m], tt[m] = e[m], i, t[m]
-    u = tt[:, None]
-    mix = lambda A: A[seg] * (1 - u) + A[seg + 1] * u
-    d = p - mix(P)
-    ax, n, r = mix(f["T"]), mix(f["N"]), mix(R)
-    ax /= np.linalg.norm(ax, axis=1)[:, None]
-    n /= np.linalg.norm(n, axis=1)[:, None]
-    c = np.cross(ax, n)
-    dn, dc, da = (d * n).sum(1), (d * c).sum(1), (d * ax).sum(1)
-    rn, rb = r[:, 0], r[:, 1]
-    bout = ((seg == 0) & (tt <= 0)) | ((seg == len(P) - 2) & (tt >= 1))
-    rm = np.where(bout, np.minimum(rn, rb), np.maximum(rn, rb))
-    k0 = np.sqrt((dn / rn) ** 2 + (dc / rb) ** 2 + (da / rm) ** 2) + 1e-9
-    k1 = np.sqrt((dn / rn ** 2) ** 2 + (dc / rb ** 2) ** 2 + (da / rm ** 2) ** 2) + 1e-9
-    dist = np.where(k0 < 1e-6, -np.minimum(rn, rb), k0 * (k0 - 1) / k1)
-    return dist, seg + tt, dc / rb
-
-
-def smin(a, b, k):
-    h = np.clip(.5 + .5 * (b - a) / k, 0, 1)
-    return b + (a - b) * h - k * h * (1 - h)
-
-
-def champ(p):
-    d = None
+        ab = P[i + 1] - P[i]; t = ((p - P[i]) @ ab) / (ab @ ab); tc = np.clip(t, 0, 1); d = p - (P[i] + tc[:, None] * ab); n = (Nn[i] + Nn[i + 1]) / 2; dn = d @ n
+        e = np.linalg.norm(d - .7 * dn[:, None] * n, axis=1); m = e < prox; prox[m], seg[m], tt[m] = e[m], i, (t if i in (0, len(P) - 2) else tc)[m]
+    tc = np.clip(tt, 0, 1); u = tc[:, None]; mix = lambda A: A[seg] * (1 - u) + A[seg + 1] * u; d = p - mix(P); ax, n, r = mix(T), mix(Nn), mix(R); ax /= np.linalg.norm(ax, axis=1)[:, None]; n /= np.linalg.norm(n, axis=1)[:, None]
+    return (seg + tt) / (len(P) - 1), (d * np.cross(ax, n)).sum(1) / r[:, 1], (d * n).sum(1) - r[:, 0], n
+def intensites(V, N, Q, it=9):
+    I = np.zeros((len(V), 23)); C = np.zeros((len(V), 23))
     for f in FORMES:
-        e = evalue(f, p)[0]
-        if f["m"] == 0:
-            # le miroir des volumes centraux évite un pli au milieu
-            d = e if d is None else smin(d, e, f["k"])
-    for f in FORMES:
-        if f["m"]:
-            d = smin(d, evalue(f, p)[0], f["k"])
-    return d
+        if not f["m"]: continue
+        u, cr, dn, n = coord(f, V); bout = lisse01(u, -.06, .10) * (1 - lisse01(u, .90, 1.06)); face = lisse01((N * n).sum(1), -.15, .45); large = 1.0 if f["m"] in (12,) else 1.08
+        q = bout * (1 - lisse01(np.abs(cr) / large, .72, 1.28)) * lisse01(dn, -.095, -.070) * (1 - lisse01(dn, .040, .060)) * face
+        if f["m"] == 11: q = q * (1 - lisse01(V[:, 1], 1.21, 1.28))  # plus haut, les érecteurs passent sous le trapèze
+        k = q > I[:, f["m"]]; I[k, f["m"]] = q[k]; C[k, f["m"]] = cr[k]
+    L = laplace(len(V), Q)
+    for _ in range(it): I = .45 * I + .55 * (L @ I)
+    return I, C
+CENTRE = {"cuisse": "bassin", "jambe": "bassin", "pied": "bassin", "clavicule": "thorax", "bras": "thorax"}
+def moitie(V, N, Q, M, F):
+    """Garde la moitié gauche ; l'app fabrique la droite en miroir. Au milieu, seuls les os du tronc commandent : pas de fente."""
+    n = len(V); g = np.where(Q >= 0, V[Q][:, :, 0], 0).sum(1) > 0; Q = Q[g]; ut = np.unique(Q); re_ = -np.ones(n, int); re_[ut] = np.arange(len(ut)); Q = re_[Q]
+    V, N, M, F = V[ut].copy(), N[ut].copy(), M[ut], F[ut]; c = V[:, 0] < 1e-4; V[c, 0] = 0; N[c, 0] = 0; N /= np.linalg.norm(N, axis=1)[:, None]
+    W = np.zeros((len(V), len(OS))); mil = (1 - lisse01(V[:, 0], 0, .04)) * lisse01(V[:, 1], .80, .87); mil[V[:, 0] == 0] = 1  # sous l'entrejambe, chaque cuisse est libre
+    for i, nn in enumerate(noms):
+        d = nn.startswith("R:"); b = nn[2:] if d else nn; b = "avantbras" if b == "avantbras2" else b
+        if d and b in OS[:6]: d = False
+        if d: W[:, OS.index(CENTRE.get(b, "bassin"))] += M[:, i]
+        elif b in CENTRE: W[:, OS.index(b)] += M[:, i] * (1 - mil); W[:, OS.index(CENTRE[b])] += M[:, i] * mil
+        else: W[:, OS.index(b)] += M[:, i]
+    return V, N, Q, W, F
 
 
-def main():
-    xs = np.arange(0, .66, PAS)
-    ys = np.arange(-.012, 1.83, PAS)
-    zs = np.arange(-.20, .22, PAS)
-    G = np.stack(np.meshgrid(xs, ys, zs, indexing="ij"), -1).reshape(-1, 3)
-    D = np.concatenate([champ(c) for c in np.array_split(G, 24)]).reshape(len(xs), len(ys), len(zs))
-    v, tri, _, _ = marching_cubes(D, 0, spacing=(PAS,) * 3)
-    v += np.array([xs[0], ys[0], zs[0]])
-    # soude les triangles dégénérés
-    a, b, c = v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]]
-    aire = np.linalg.norm(np.cross(b - a, c - a), axis=1)
-    tri = tri[aire > 1e-9]
-    util = np.unique(tri)
-    re = -np.ones(len(v), int)
-    re[util] = np.arange(len(util))
-    v, tri = v[util], re[tri]
-    # normales prises sur le champ exact : le relief des muscles reste net
-    e = .0022
-    N = np.stack([champ(v + np.eye(3)[i] * e) - champ(v - np.eye(3)[i] * e) for i in range(3)], -1)
-    N[v[:, 0] < 1e-5, 0] = 0
-    N /= np.linalg.norm(N, axis=1)[:, None] + 1e-9
-    # sens des triangles
-    a, b, c = v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]]
-    inv = np.einsum("ij,ij->i", np.cross(b - a, c - a), N[tri[:, 0]]) < 0
-    tri[inv] = tri[inv][:, ::-1]
-    # occlusion : les creux entre les muscles s'assombrissent
-    occ = np.zeros(len(v))
-    for h, w in ((.008, .42), (.018, .33), (.038, .25)):
-        occ += w * np.clip(1 - np.maximum(champ(v + N * h), 0) / h, 0, 1)
-    ao = np.clip(1 - 1.25 * occ, 0, 1)
-    # muscle dominant, ventre du muscle, fibres, os
-    ds, W = [], np.zeros((len(v), len(OS)))
-    dm = np.full(len(v), 1e9)
-    mus, belly, fib = np.zeros(len(v), int), np.zeros(len(v)), np.zeros(len(v))
-    d0 = np.full(len(v), 1e9)
-    for f in FORMES:
-        d, t, cr = evalue(f, v)
-        w = np.exp(-np.clip(d, -.002, 1) / (.007 if f["m"] else .010))
-        i = np.minimum(t.astype(int), len(f["P"]) - 2)
-        u = (t - i)[:, None]
-        W += w[:, None] * (f["W"][i] * (1 - u) + f["W"][i + 1] * u)
-        if f["m"]:
-            q = d < dm
-            dm[q], mus[q], fib[q] = d[q], f["m"], cr[q]
-            tn = t / (len(f["P"]) - 1)
-            belly[q] = np.clip(np.sin(np.pi * np.clip(tn, .0, 1)) * 1.9, 0, 1)[q]
-        else:
-            d0 = np.minimum(d0, d)
-    marge = np.clip((d0 - dm + .002) / .006, 0, 1)
-    belly = belly * marge
-    W /= W.sum(1)[:, None]
-    ordre = np.argsort(-W, axis=1)[:, :4]
-    w4 = np.take_along_axis(W, ordre, 1)
-    w4[w4 < .02] = 0
-    w4 /= w4.sum(1)[:, None]
-    q4 = np.round(w4 * 255).astype(int)
-    q4[:, 0] += 255 - q4.sum(1)
-    nV, nT = len(v), len(tri)
-    assert nV < 65536
-    out = struct.pack("<4sHH", b"NFH1", nV, 0) + struct.pack("<I", nT)
-    out += np.round(v * 8192).astype("<i2").tobytes()
-    out += np.round(N * 127).astype("i1").tobytes()
-    out += ordre.astype("u1").tobytes() + q4.astype("u1").tobytes()
-    out += np.stack([mus, np.round(belly * 255), np.round(np.clip(fib, -1.5, 1.5) / 3 * 255 + 127.5), np.round(ao * 255)], -1).astype("u1").tobytes()
-    out += tri.astype("<u2").tobytes()
-    SORTIE.write_bytes(gzip.compress(out, 9, mtime=0))
-    print(nV, "points,", nT, "triangles (moitié),", len(out) // 1024, "Ko,", SORTIE.stat().st_size // 1024, "Ko compressé")
-
-
-main()
+# ---------------------------------------------------------------- assemblage
+V, Q, S = catmull(V, Q); M = S @ M; N = normales(V, Q)
+ch, br, st = cheveux(V), sourcils(V), short(V)
+V0, N0 = V.copy(), N.copy()
+# épaisseurs : cheveux, tissu
+Lg = laplace(len(V), Q); top = lisse01(V[:, 1], 1.70, 1.78)
+hc = lisse01(ch, -.001, .020) * (.0075 + .0055 * top); hs = lisse01(st, -.0005, .0035) * (.0040 + .0065 * (1 - lisse01(V[:, 1], .66, .86)))
+V = V + N * (hc + hs)[:, None]; N = normales(V, Q)
+F = np.stack([np.maximum(ch, br), st], 1); V, N, Q, W, FF = moitie(V, N, Q, M, np.c_[F, V0, N0])
+I, C = intensites(FF[:, 2:5], FF[:, 5:8], Q); o2 = np.sort(I[:, 1:], 1); mus = I.argmax(1); force = np.clip((o2[:, -1] - .92 * o2[:, -2]) * 1.35, 0, 1); mus[o2[:, -1] < .02] = 0; fib = np.clip(C[np.arange(len(V)), mus], -1.5, 1.5) / 1.5
+T = np.concatenate([Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]])
+f = np.where(V[:, 1] > 1.5, FF[:, 0], FF[:, 1]); mat = np.clip(128 + f * 9000, 0, 255)
+ao = ouverture(V, N, np.concatenate([V, V * [-1, 1, 1]]), np.concatenate([Q, Q[:, ::-1] + len(V)]), .045, 40)
+ao = np.clip(ao * 1.05, 0, 1)
+at = np.c_[mus, force * 255, mat, ao * 255]
+cv, cn, ct, cw = chaussure(); print("chaussure", len(cv)); k = len(V)
+V, N, W, T = np.concatenate([V, cv]), np.concatenate([N, cn]), np.concatenate([W, cw]), np.concatenate([T, ct + k]); at = np.concatenate([at, np.c_[np.zeros(len(cv)), np.zeros(len(cv)), np.full(len(cv), 255), np.full(len(cv), 255)]]); fib = np.r_[fib, np.zeros(len(cv))]
+V, T, W, N, at, fib = range_(V, T, W, N, at, fib); ecrit(SORTIE, V, N, T, W, at, fib)
+print("const J = [" + ", ".join("[" + ", ".join(f"{x:.4f}".rstrip("0").rstrip(".") or "0" for x in j) + "]" for j in J) + "];")

@@ -254,7 +254,7 @@ function screen(title, sub, kids, opts) {
 }
 /* Corps animé. La même clé garde le même canvas d'un rendu à l'autre : le geste ne redémarre pas. */
 const scenes = {};
-Fig.theme({ peau: "#e4e6e1", chair: "#c9675c", vif: "#e2231a", ombre: "#3b4f4e", rim: "#8fc4bf", objet: "#5f8f8b", sol: "#2f7471", ombreSol: .22 });
+Fig.theme({ objet: "#5f8f8b", sol: "#2f7471", ombreSol: .22 });
 function scene(cle, anim, o) {
   o = o || {};
   let s = scenes[o.place || "tete"];

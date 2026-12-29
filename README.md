@@ -19,7 +19,9 @@ Tout se passe sur le site : https://nafuu973.github.io/nafuu-health/ (installabl
 | `codec.js` | Liens courts WhatsApp. Les numéros d'exercices ne changent jamais de place, on ajoute à la fin |
 | `noyau.js`, `demarre.js`, `sw.js` | Base commune, démarrage, hors connexion |
 
-`tools/modele/corps.py` sculpte `corps.bin` (numpy, scikit-image). À relancer seulement pour changer le corps.
+`tools/modele/corps.py` fabrique `corps.bin`. À relancer seulement pour changer le corps. Le corps vient du maillage de [MakeHuman](https://github.com/makehumancommunity/makehuman) (données sous licence CC0, domaine public). Le script le met au squelette de l'app, l'habille, puis place sur la peau les 22 muscles décrits dans `formes.py`.
+
+Dans `figure.js`, les mains et les pieds posés ne glissent pas, et les gestes accélèrent et freinent en douceur. `tools/tests.js` vérifie qu'aucune articulation ne saute et que les mains tiennent la barre.
 
 ## Avant chaque publication
 

@@ -18,8 +18,10 @@ const ANIMS = (() => {
 
   /* ----- Familles de positions ----- */
   // Debout, bras le long du corps
-  const debout = q => o({ p: [0, .952, 0], a: [.125, .095, -.014], M: [.29, .93, .04] }, q);
-  const hanches = { M: [.185, 1.02, .05], e: [1, .1, -.5], h: ["neutre"] };
+  const debout = q => o({ p: [0, .952, 0], a: [.125, .095, -.014], M: [.262, .925, .035], e: [.75, 0, -1] }, q);
+  const hanches = { M: [.230, 1.055, .040], e: [1, .15, -.55], h: ["neutre", undefined, 78] }; // poings sur les hanches
+  // Bras tendus devant, à hauteur d'épaule, quelle que soit la position du buste
+  const devant = (q, h, x) => { const P = o(q, { m: undefined, M: undefined, mG: undefined, mD: undefined }), S = F.squelette(P).G.O[7]; return o(P, { m: [x ?? .15, S[1] + (h ?? .02), S[2] + .535], h: ["neutre", [-.5, -1, 0]], e: [.8, -1, 0] }); };
   // Gainage face au sol : hauteur des épaules, hauteur des chevilles
   const gainage = (sh, q, an) => { an = an ?? .135; const t = Math.asin((sh - an) / 1.34), d = [Math.sin(t), Math.cos(t)];
     return o({ p: [0, an + d[0] * .865, d[1] * .865], r: [90 - t / rd, 0, 0], a: [.07, an, 0], f: ["libre", 0, 0, 62], m: [.235, SOL, 1.245], h: ["sol"], e: [.75, .35, -.7], n: -12 }, q); };
@@ -41,7 +43,7 @@ const ANIMS = (() => {
   // Accroupi
   const accroupi = (y, z, pi, q) => o({ p: [0, y, z], r: [pi, 0, 0], s: [4, 0, 0], n: -pi * .55, a: [.155, .095, -.014], f: ["plat", 0, 14], k: [.42, 0, 1], m: [.13, y + .52, .46], h: ["neutre"], e: [.7, -1, 0] }, q);
   // Planche latérale, appui avant-bras gauche. b = bassin qui descend
-  const lat = (b, q) => { const t = 17 * rd, A = .11; return o({ p: [0, A + Math.sin(t) * .865 - b, Math.cos(t) * .865], r: [73, 0, 0, -90], s: [0, -b * 150, 0], mG: [-.27, .036, 1.30], hG: ["neutre"], eG: [.4, -1, 0], MD: [-.17, 1.03, .06], eD: [-1, .1, -.4], aG: [.01, .05, 0], aD: [-.02, .13, 0], fG: ["libre", 0], fD: ["libre", 0], k: undefined, n: 0 }, q); };
+  const lat = (b, q) => { const t = 17 * rd, A = .11; return o({ p: [0, A + Math.sin(t) * .865 - b, Math.cos(t) * .865], r: [73, 0, 0, -90], s: [0, -b * 150, 0], mG: [-.255, .040, 1.31], hG: ["sol", [-1, 0, .12]], eG: [.4, -1, 0], MD: [-.205, 1.05, .05], hD: ["neutre", undefined, 40], eD: [-1, .1, -.5], aG: [.01, .05, 0], aD: [-.02, .13, 0], fG: ["libre", 0], fD: ["libre", 0], k: undefined, n: 0 }, q); };
 
   const T3 = [3, .1, 1, .35], T4 = [4, .1, 1, .35];
   const cycle = (A, Bp, t, cam, obj, plus) => { t = t || [1.3, .15, 1, .3]; return o({ cam: cam || [55, 9], objets: obj || [], seq: [[A, t[2], t[3], 0], [Bp, t[0], t[1], 1]] }, plus); };
@@ -91,7 +93,7 @@ const ANIMS = (() => {
 
   /* ===== Tirer ===== */
   E["tirage-sol"] = cycle(ventre({ s: [-16, 0, 0], m: [.20, .12, .98] }), ventre({ s: [-20, 0, 0], m: [.33, .12, .50], e: [.7, .4, -1] }), null, [58, 26]);
-  { const y = z => ventre(o({ s: [-14, 0, 0] }, z)); E.ytw = { cam: [30, 40], seq: [[y({ m: [.40, .07, .84], s: [-4, 0, 0] }), .8, .3, 0], [y({ m: [.44, .22, .86] }), .8, .6, 1], [y({ m: [.73, .20, .46] }), .9, .6, 1], [y({ m: [.47, .20, .60], e: [.6, .1, -1] }), .9, .6, 1]] }; }
+  { const y = z => ventre(o({ s: [-14, 0, 0] }, z)); E.ytw = { cam: [30, 40], seq: [[y({ m: [.40, .10, .84], s: [-4, 0, 0] }), .8, .3, 0], [y({ m: [.44, .22, .86] }), .8, .6, 1], [y({ m: [.73, .20, .46] }), .9, .6, 1], [y({ m: [.47, .20, .60], e: [.6, .1, -1] }), .9, .6, 1]] }; }
   const RB = 1.04, row = (q, za, an) => cycle(sous(.425, o({ m: [.27, RB, .17], h: ["barre", [0, 0, 1]] }, q), an, za), sous(.76, o({ m: [.27, RB, .17], h: ["barre", [0, 0, 1]] }, q), an, za), null, [62, 10], barre(RB, .17, .7));
   E["rowing-inv"] = row(); E["rowing-inv-supination"] = row({ h: ["barre", [0, 0, -1]], m: [.20, RB, .17], e: [.2, -1, .4] });
   E["rowing-inv-pause"] = row(); E["rowing-inv-pause"].seq[1][2] = 2;
@@ -115,9 +117,9 @@ const ANIMS = (() => {
   E["saut-vertical"] = { cam: [58, 7], seq: [[debout(), .5, .5, 0], [arr, .5, .1, 1], [air, .32, .05, .2], [accroupi(.70, -.14, 28, { m: [.24, .95, .30] }), .38, .35, .8]] };
   E["squat-saute"] = { cam: [58, 7], seq: [[accroupi(.60, -.2, 32, { m: [.12, 1.08, .40] }), .6, .1, 1], [air, .34, .05, .2]] };
   { const dz = (P, z) => { const q = o(P, { p: [P.p[0], P.p[1], P.p[2] + z], a: [P.a[0], P.a[1], P.a[2] + z] }); if (P.m) q.m = [P.m[0], P.m[1], P.m[2] + z]; return q; };
-    E["saut-longueur"] = { cam: [72, 8], seq: [[debout(), .01, .6, 0], [arr, .5, .1, 1], [o(dz(air, .75), { p: [0, 1.22, .72], r: [14, 0, 0], a: [.12, .42, .95], f: ["libre", 5], m: [.24, 1.75, 1.15] }), .32, .02, .2], [dz(accroupi(.62, -.20, 36, { m: [.18, .95, .45] }), 1.45), .32, .9, .8], [dz(debout(), 1.45), .6, .2, 0]] };
+    E["saut-longueur"] = { coupe: true, cam: [72, 8], seq: [[debout(), .01, .6, 0], [arr, .5, .1, 1], [o(dz(air, .75), { p: [0, 1.22, .72], r: [14, 0, 0], a: [.12, .42, .95], f: ["libre", 5], m: [.24, 1.75, 1.15] }), .32, .02, .2], [dz(accroupi(.62, -.20, 36, { m: [.18, .95, .45] }), 1.45), .32, .9, .8], [dz(debout(), 1.45), .6, .2, 0]] };
     const bx = [B(0, .25, .72, .75, .5, .6)]; const sur = q => { const P = dz(q, .72); return o(P, { p: [P.p[0], P.p[1] + .5, P.p[2]], a: [P.a[0], P.a[1] + .5, P.a[2]], m: P.m && [P.m[0], P.m[1] + .5, P.m[2]] }); };
-    E["box-jump"] = { cam: [62, 9], objets: bx, seq: [[debout(), .01, .5, 0], [arr, .5, .1, 1], [o(air, { p: [0, 1.48, .36], a: [.12, .82, .50], f: ["libre", 10], m: [.24, 1.95, .75] }), .34, .02, .3], [sur(accroupi(.66, -.18, 32, { m: [.18, .98, .42] })), .3, .3, .8], [sur(debout()), .6, .7, 0]] }; }
+    E["box-jump"] = { coupe: true, vu: [[.375, 0, 1.02], [-.375, 0, 1.02]], cam: [62, 9], objets: bx, seq: [[debout(), .01, .5, 0], [arr, .5, .1, 1], [o(air, { p: [0, 1.48, .36], a: [.12, .82, .50], f: ["libre", 10], m: [.24, 1.95, .75] }), .34, .02, .3], [sur(accroupi(.66, -.18, 32, { m: [.18, .98, .42] })), .3, .3, .8], [sur(debout()), .6, .7, 0]] }; }
 
   /* ===== Jambes ===== */
   const sH = debout({ a: [.155, .095, -.014], f: ["plat", 0, 14], k: [.42, 0, 1], m: [.14, 1.36, .50], e: [.7, -1, 0] }), sB = accroupi(.455, -.24, 34, { m: [.14, 1.02, .52] });
@@ -136,14 +138,14 @@ const ANIMS = (() => {
   // Ponts
   const cu = 38;
   E["pont-2j"] = cycle(pont(0), pont(cu), null, [68, 12]);
-  const p1 = (al, q) => pont(al, o({ aG: [.10, .095, .45], kG: [.1, 1, .1], fG: ["plat", 0], aD: undefined, AD: [-.11, .11, .02], fD: ["libre", 10], kD: undefined, a: undefined, f: undefined, k: undefined }, q));
+  const p1 = (al, q) => pont(al, o({ aG: [.10, .095, .45], kG: [.1, 1, .1], fG: ["plat", 0], aD: undefined, AD: [-.11, .115, -.07], fD: ["libre", 10], kD: undefined, a: undefined, f: undefined, k: undefined }, q));
   E["pont-1j"] = cycle(p1(0), p1(cu), null, [68, 12]); E["pont-1j-pause"] = cycle(p1(0), p1(cu), [1.2, 2, 1.1, .3], [68, 12]);
   E["pont-1j-sureleve"] = cycle(p1(4, { aG: [.10, CH + .05, .62], fG: ["libre", 5] }), p1(50, { aG: [.10, CH + .05, .62], fG: ["libre", 5] }), null, [68, 10], chaise(0, .74));
   { const h = al => ({ p: [0, .50 - .475 * Math.sin(al * rd), -.475 + .475 * Math.cos(al * rd)], r: [-90 + al, 0, 0], n: 22, aG: [.10, .095, .46], kG: [.1, 1, .3], aD: [-.11, .30, .62], fD: ["libre", 10], kD: [-.1, 1, .2], M: [.05, 1.24, .15], e: [1, 0, 0] }); E["hip-thrust-1j"] = cycle(h(42), h(1), [1.2, .5, 1.1, .3], [68, 9], bancT(-.50)); }
   E["pont-marche-talons"] = { cam: [68, 12], seq: [[pont(34, { a: [.11, .08, .46], f: ["libre", 5] }), .7, .2, .4], [pont(28, { aG: [.11, .08, .66], aD: [-.11, .08, .50], f: ["libre", 5] }), .5, .1, .7], [pont(22, { a: [.11, .08, .80], f: ["libre", 5] }), .5, .4, 1], [pont(28, { aG: [.11, .08, .66], aD: [-.11, .08, .76], f: ["libre", 5] }), .5, .1, .7]] };
   E["curl-ischios"] = cycle(pont(20, { a: [.11, .08, .84], f: ["libre", 5] }), pont(36, { a: [.11, .08, .40], f: ["libre", 5] }), null, [68, 12]);
   { const g = (ps, q) => o({ p: [0, .075 + .455 * Math.cos(ps * rd), .455 * Math.sin(ps * rd)], r: [ps, 0, 0], n: -ps * .2, a: [.10, .075, -.405], f: ["libre", 78], k: [.1, -.2, 1], M: [.20, 1.32, .30], h: ["sol"], e: [.7, -1, -.3] }, q); E.nordic = { cam: [66, 8], temps: 4, objets: [B(0, .16, -.44, .7, .10, .12)], seq: [[g(2), 1.2, .5, 0], [g(34), 2.2, 0, .8], [g(66, { M: undefined, m: [.22, .05, 1.02], h: ["sol"], e: [.7, .3, -.8] }), 1.8, .3, 1]] }; }
-  { const h = { p: [.03, .945, 0], r: [2, 0, 0], aG: [.09, .095, -.014], kG: [.12, 0, 1], AD: [-.11, .12, -.05], fD: ["libre", 15], m: [.18, .86, .10], n: 0 }, b = o(h, { p: [.03, .90, -.16], r: [80, 0, 0], n: -20, AD: [-.11, .11, .0], m: [.18, .40, .24] }); E["charniere-1j"] = cycle(h, b, [1.8, .2, 1.3, .3], [72, 8]); E["charniere-1j-tenue"] = cycle(h, b, [1.8, 2, 1.3, .3], [72, 8]); }
+  { const h = { p: [.03, .945, 0], r: [2, 0, 0], aG: [.09, .095, -.014], kG: [.12, 0, 1], AD: [-.11, .16, -.08], fD: ["libre", 5], m: [.19, .80, .10], n: 0 }, b = o(h, { p: [.03, .90, -.16], r: [80, 0, 0], n: -20, AD: [-.11, .11, .0], m: [.17, .36, .40] }); E["charniere-1j"] = cycle(h, b, [1.8, .2, 1.3, .3], [72, 8]); E["charniere-1j-tenue"] = cycle(h, b, [1.8, 2, 1.3, .3], [72, 8]); }
   // Mollets
   const po = (deg, y0, q) => { const b = [.11, y0 + .022, .105], a = F.surPointe(b, deg); return { a: [.11, a[1], a[2]], y: a[1] - .095, deg, q }; };
   const pt = (deg, y0, une, char) => { const k = po(deg, y0), P = debout({ p: [une ? .05 : 0, .955 + k.y, k.a[2] + .02], n: 0 }); if (!une) return o(P, { a: k.a, f: ["plat", deg] }); return o(P, { a: undefined, aG: k.a, fG: ["plat", deg], aD: [-.10, .36 + k.y, -.24], fD: ["libre", 45], kD: [-.05, 0, 1], M: char ? [.20, 1.36, .09] : P.M, e: char ? [.4, -1, 0] : undefined }); };
@@ -161,7 +163,7 @@ const ANIMS = (() => {
   E["crunch-inverse"] = cycle(dos({ a: [.10, .42, .46], f: ["libre", 10], k: [.1, 1, -.2] }), dos({ p: [0, .24, -.06], r: [-128, 0, 0], s: [26, 0, 0], n: 0, a: [.10, .66, .12], f: ["libre", 10], k: [.1, .4, -1] }), [1.1, .3, 1.5, .2], [70, 9]);
   E["releves-susp"] = cycle(pendu({ A: [.10, .11, 0] }), pendu({ r: [-22, 0, 0], s: [26, 0, 0], p: [0, 1.125, -.05], A: [.10, .72, .42], k: [.1, 1, .6], f: ["libre", 25] }), [1.1, .3, 1.4, .3], [62, 5], bh);
   E["releves-susp-tendus"] = cycle(pendu({ A: [.09, .11, .02] }), pendu({ r: [-20, 0, 0], s: [24, 0, 0], p: [0, 1.125, -.05], A: [.09, 1.12, .78], k: [.1, 1, .2], f: ["libre", 30] }), [1.2, .3, 1.6, .3], [62, 5], bh);
-  E["orteils-barre"] = cycle(pendu({ A: [.09, .11, .02] }), pendu({ r: [-78, 0, 0], s: [48, 0, 0], p: [0, 1.47, -.42], a: [.09, HB - .03, -.02], n: 20, k: [.1, 1, -.6], f: ["libre", 20], m: [.29, HB - .015, 0] }), [1.4, .15, 1.8, .3], [66, 5], bh);
+  E["orteils-barre"] = cycle(pendu({ A: [.09, .11, .02] }), pendu({ r: [-72, 0, 0], s: [40, 0, 0], p: [0, 1.43, -.06], A: undefined, a: [.09, HB - .03, -.02], n: 20, k: [.1, 1, -.6], f: ["libre", 20] }), [1.4, .15, 1.8, .3], [66, 5], bh);
   const holB = dos({ s: [26, 0, 0], n: 14, m: undefined, M: [.13, 2.10, .04], h: ["neutre"], e: [1, 0, 0], a: [.06, .32, .79], f: ["libre", 58], k: [.1, 1, 0] });
   E.hollow = tenue(dos({ m: undefined, M: [.13, 2.10, .02], h: ["neutre"], e: [1, 0, 0], a: [.06, .09, .82], f: ["libre", 50], k: [.1, 1, 0] }), holB, [70, 9]);
   { const h = (d) => { const q = o(holB, { r: [-90 + d, 0, 0], p: [0, .125 + Math.abs(d) * .001, d * .004] }); const c = Math.cos(d * rd), s = Math.sin(d * rd), y = .205, z = .79; q.a = [.06, .125 + y * c - z * s, z * c + y * s]; return q; }; E["hollow-rocks"] = { cam: [70, 9], seq: [[h(-12), .55, 0, 1], [h(12), .55, 0, 1]] }; }
@@ -199,7 +201,7 @@ const ANIMS = (() => {
   E["mains-dos"] = tenue(debout(), debout({ M: undefined, MG: [.07, 1.38, -.18], eG: [.6, 1, .1], MD: [-.05, 1.22, -.17], eD: [-1, -.6, -.4], m: undefined }), [195, 8]);
   { const g = (tw, MG, eG) => ({ p: [0, .205, 0], r: [90, 0, 0, 90], s: [0, 0, tw], n: 0, nt: tw * .9, a: undefined, aG: [.42, .21, -.04], aD: [.42, .08, -.04], fG: ["libre", 20], fD: ["libre", 20], kG: [.6, 0, 1], kD: [.6, 0, 1], mD: [.62, .07, .46], eD: [0, .3, 1], hD: ["neutre"], hG: ["neutre"], mG: MG, eG }); E["open-book"] = { cam: [150, 34], seq: [[g(0, [.62, .16, .46], [0, 1, 0]), 1.6, .4, 0], [g(34, [.14, .76, .48], [0, 0, -1]), 1.1, 0, .6], [g(66, [-.48, .30, .52], [0, 0, -1]), 1.2, .8, 1]] }; }
   // Échauffement
-  E["jumping-jacks"] = { cam: [14, 6], seq: [[debout({ a: [.09, .11, 0], M: [.30, .93, .05] }), .36, .02, 0], [debout({ p: [0, .93, 0], a: [.38, .11, 0], M: undefined, m: [.34, 1.90, .06], f: ["plat", 12, 20], e: [1, .2, 0] }), .36, .02, 1]] };
+  E["jumping-jacks"] = { cam: [14, 6], seq: [[debout({ a: [.09, .11, 0], M: [.30, .93, .05] }), .36, .02, 0], [debout({ p: [0, .93, 0], a: [.38, .11, 0], M: undefined, m: [.25, 1.945, .05], f: ["plat", 12, 20], e: [1, .1, -.1], h: ["neutre", [-1, 0, .2]] }), .36, .02, 1]] };
   { const c = (y, x, z) => debout({ M: undefined, m: [x, y, z], e: [1, -.2, -.3] }); E["cercles-bras"] = { cam: [50, 6], seq: [[c(.90, .30, .06), .7, 0, 0], [c(1.42, .30, .50), .7, 0, .5], [c(1.95, .28, .04), .7, 0, 1], [c(1.45, .58, -.28), .7, 0, .5]] }; }
   { const f = (y, a, fa, p, k) => 0; const cr = (g, d, mg, md, y) => ({ p: [0, y, 0], r: [9, 0, 0], n: -4, aG: g[0], fG: g[1], kG: [.05, 0, 1], aD: d[0], fD: d[1], kD: [-.05, 0, 1], mG: mg, mD: md, e: [.3, -.3, -1], h: ["neutre"] });
     const av = [[.10, .46, .16], ["libre", 0]], ar = [[.10, .22, -.46], ["libre", 45]], ap = [[.09, .10, .14], ["plat", 0]], re = [[.09, .56, -.34], ["libre", 30]], m = ([a, f]) => [[-a[0], a[1], a[2]], f];
@@ -251,6 +253,8 @@ const ANIMS = (() => {
     }
   };
   Object.keys(E).forEach(k => { const a = E[k]; a.id = k; unifie(a.seq); a.cam = a.cam || [55, 9]; const m = (a.muscles || [])[0]; if (m && AT[m[0]]) { const t = AT[m[0]]; a.attache = { o: [t[0], t[1]], i: [t[2], t[3]], m: m[0], v: m[0] === 17 ? [N.cuisse, [.105, .54, .075]] : null }; a.coteAttache = m[2] || "G"; } });
+  // Contrepoids : les bras restent tendus à l'horizontale pendant toute la descente
+  ["squat-lent", "squats", "squat-pause", "squat-tempo", "squat-sumo-lent", "assis-debout-1j", "pistol", "skater-squat"].forEach(id => { E[id].seq = E[id].seq.map(s => [devant(s[0])].concat(s.slice(1))); });
   E.repos = { id: "repos", cam: [18, 5], seq: [[debout(), 2, 0, 0], [debout({ s: [2, 0, 0], p: [0, .951, 0] }), 2, 0, 0]], muscles: [] };
   return E;
 })();
