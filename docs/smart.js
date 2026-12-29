@@ -91,6 +91,15 @@ const SMART_EXERCISES = [
      "Mains sur les hanches, yeux fermés, pied d'appui actif. Arrête si le pied bouge.", "Se raidir.", 45),
   mkEx("suspension-active", "Suspension active", "s", null, "salle", "Fléchisseurs des doigts, grand dorsal, trapèzes inférieurs",
      "Bras tendus, épaules descendues loin des oreilles, corps gainé.", "Épaules relâchées dans les oreilles.", 90),
+  // Derniers niveaux
+  mkEx("ext-lombaires-y", "Extensions lombaires bras en Y", "reps", null, "salle", "Érecteurs du rachis, trapèzes inférieurs, fessiers",
+     "Bassin calé sur le banc, bras en Y dans le prolongement du corps. Remonte jusqu'à l'alignement, pouces vers le plafond, et tiens 1 temps.", "Cambrer au-delà de l'alignement, lancer les bras."),
+  mkEx("planche-lat-dyn-bras", "Planche latérale dynamique, bras libre tendu vers le haut", "reps", "Gauche = appui sur l'avant-bras gauche", "les deux", "Obliques, carré des lombes, moyen fessier",
+     "Bras du dessus tendu vers le plafond. Le bassin descend près du sol puis remonte à l'alignement, le flanc du dessous travaille.", "Le buste qui tourne vers le sol, le coude qui n'est plus sous l'épaule."),
+  mkEx("charniere-1j-tenue", "Charnière sur une jambe, tenir 2 temps en bas", "reps", G_PIED_SOL, "les deux", "Ischios, grand fessier, stabilisateurs de cheville",
+     "Le bassin recule, le dos reste plat, la jambe libre dans le prolongement. Tiens 2 temps en bas sans bouger le pied d'appui.", "Arrondir le dos, ouvrir la hanche de la jambe libre."),
+  mkEx("pointes-1j-lest", "Montées sur pointes sur une marche, une jambe, avec lest", "reps", G_PIED_SOL, "les deux", "Triceps sural",
+     "Sac à dos chargé, avant du pied sur une marche. Monte au maximum, descends le talon sous la marche, une main au mur pour l'équilibre.", "Rebondir en bas, réduire l'amplitude à cause du poids."),
   // Cardio
   mkEx("course-300", "Course 300 m", "m", null, "les deux", "Cardio", "Allure régulière. Reviens en marchant entre chaque.", "Partir trop vite."),
   mkEx("course-400", "Course 400 m", "m", null, "les deux", "Cardio", "Allure régulière. Reviens en marchant entre chaque.", "Partir trop vite.")
@@ -107,11 +116,12 @@ const LADDERS = {
   squat: ["squat-lent", "squat-pause", "bulgare", "bulgare-4t", "assis-debout-1j", "pistol"],
   pont: ["pont-2j", "pont-1j", "pont-1j-sureleve", "hip-thrust-1j"],
   ischios: ["curl-ischios", "nordic"],
-  mollets: ["pointes-2j", "pointes-1j", "pointes-1j-marche"],
+  mollets: ["pointes-2j", "pointes-1j", "pointes-1j-marche", "pointes-1j-lest"],
+  charniere: ["charniere-1j", "charniere-1j-tenue"],
   flexion: ["enroulement", "enroulement-bras", "releves-sol", "releves-tendus"],
   flexionSalle: ["releves-susp", "releves-susp-tendus", "orteils-barre"],
-  lateral: ["planche-lat-genoux", "planche-lat", "planche-lat-dyn"],
-  extension: ["swimmers", "ext-dorsales", "ext-dorsales-y", "ext-lombaires"],
+  lateral: ["planche-lat-genoux", "planche-lat", "planche-lat-dyn", "planche-lat-dyn-bras"],
+  extension: ["swimmers", "ext-dorsales", "ext-dorsales-y", "ext-lombaires", "ext-lombaires-y"],
   cardio: ["course-200", "course-300", "course-400"]
 };
 
@@ -120,8 +130,15 @@ function allSeedExercises() { return SEED_EXERCISES.concat(SMART_EXERCISES); }
 /* Ajoute à la bibliothèque du coach les exercices qui lui manquent, sans toucher à ses modifications. */
 function migrateCoachLibrary() {
   if (!S || S.role !== "coach" || !S.coach || !Array.isArray(S.coach.exercises)) return false;
-  const have = new Set(S.coach.exercises.map(e => e.id));
   let added = 0;
+  // Les niveaux créés à la volée par l'ancien moteur deviennent les exercices officiels, avec leurs repères.
+  const off = {}; allSeedExercises().forEach(e => { off[e.name] = e.id; });
+  const map = {}; S.coach.exercises.forEach(e => { if (/^x[0-9a-f]{16}$/.test(e.id) && off[e.name] && !e.cues) map[e.id] = off[e.name]; });
+  if (Object.keys(map).length) {
+    S.coach.exercises = S.coach.exercises.filter(e => !map[e.id]);
+    let t = JSON.stringify(S.coach.pax); Object.keys(map).forEach(k => { t = t.split(k).join(map[k]); }); S.coach.pax = JSON.parse(t); added++;
+  }
+  const have = new Set(S.coach.exercises.map(e => e.id));
   allSeedExercises().forEach(e => { if (!have.has(e.id)) { S.coach.exercises.push(JSON.parse(JSON.stringify(e))); added++; } });
   return added > 0;
 }
@@ -466,7 +483,7 @@ function paxTone(p, st) {
   st = st || paxStatus(p);
   const pend = (p.proposals || []).some(x => x.status === "pending");
   if (st.late >= 2 || relanceFor(p, st) && !/mesure/i.test(relanceFor(p, st).why)) return "urgent";
-  if (!p.programSentAt && !p.connectedAt) return p.invitedAt && daysSince(p.invitedAt) >= 3 ? "urgent" : "wait";
+  if (!p.programSentAt && !p.connectedAt) return "wait";
   if (p.draft || pend || (p.programSentAt && p.programDirty) || (!p.programSentAt && p.tests.length) || st.cycleOver || st.late) return "todo";
   return p.programSentAt ? "ok" : "wait";
 }

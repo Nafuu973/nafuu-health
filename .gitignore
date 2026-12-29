@@ -1,5 +1,5 @@
-build/
-*.jks
-*.keystore
-*mot-de-passe*
 *.apk
+*.jks
+*mot-de-passe*
+rapport-*
+sauvegarde-*
