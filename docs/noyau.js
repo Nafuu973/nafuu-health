@@ -52,28 +52,52 @@ function fmtTarget(item, ex) {
 
 /* ---------- Stockage ---------- */
 
+let ecrit = null; // ce que cette fenêtre a lu ou écrit en dernier
 let S = load();
 function load() {
-  try { const t = localStorage.getItem(KEY); if (t) return JSON.parse(t); } catch (e) { /* stockage indisponible */ }
+  let t = null;
+  try { t = localStorage.getItem(KEY); ecrit = t; if (t) return JSON.parse(t); }
+  catch (e) { try { if (t) localStorage.setItem(KEY + "_illisible", t); } catch (x) { /* stockage indisponible */ } }
   return { v: 1, role: null };
 }
 let apresSauvegarde = null;
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); if (apresSauvegarde) apresSauvegarde(); }
-  catch (e) { toast("Impossible d'enregistrer : la mémoire de l'app est pleine. Fais une sauvegarde puis efface l'historique ancien."); }
+  try {
+    const la = localStorage.getItem(KEY); if (la && la !== ecrit) reunir(la);
+    ecrit = JSON.stringify(S); localStorage.setItem(KEY, ecrit); if (apresSauvegarde) apresSauvegarde();
+  } catch (e) { toast("Impossible d'enregistrer : la mémoire du téléphone est pleine. Libère de la place, puis recommence."); }
 }
+/* L'app est ouverte deux fois (navigateur et icône) : on réunit au lieu d'écraser. */
+function reunir(texte) {
+  let A; try { A = JSON.parse(texte); } catch (e) { return; }
+  if (!A || A.role !== S.role) return;
+  if (S.role === "coach" && typeof GH !== "undefined" && A.coach) { S.coach = GH._fusion(S.coach, A.coach, {}); return; }
+  if (S.role !== "pax" || !A.pax || !S.pax) return;
+  ["sessions", "tests", "measures", "pains", "reponses"].forEach(k => { const vus = new Set((S.pax[k] || []).map(x => x.id)); S.pax[k] = (S.pax[k] || []).concat((A.pax[k] || []).filter(x => !vus.has(x.id))).sort((a, b) => (a.date < b.date ? -1 : 1)); });
+  const p = A.pax.program; if (p && (!S.pax.program || p.issuedAt > S.pax.program.issuedAt)) { S.pax.program = p; S.pax.nouveau = A.pax.nouveau; }
+  ["boite", "coach", "consent", "testRecu"].forEach(k => { if (!S.pax[k] && A.pax[k]) S.pax[k] = A.pax[k]; });
+}
+/* Une autre fenêtre a enregistré : on reprend ses données et on réaffiche. */
+function relire() {
+  let t; try { t = localStorage.getItem(KEY); } catch (e) { return; }
+  if (t === ecrit || !stack.length) return;
+  document.querySelectorAll(".sheet-wrap, .compteur").forEach(x => x.remove());
+  const role = S.role; S = load(); if (S.role !== role) home(); else render();
+}
+window.addEventListener("storage", e => { if (e.key === KEY || e.key === null) relire(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") relire(); });
 
-function shareFile(name, obj, message) {
+function shareFile(name, obj, message, fait) {
   const text = JSON.stringify(obj);
   const msg = String(message || "").slice(0, 500);
   const blob = new Blob([text], { type: "application/json" });
   let file = null;
   try { file = new File([blob], name, { type: "application/json" }); } catch (e) { file = null; }
   if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-    navigator.share(msg ? { files: [file], title: name, text: msg } : { files: [file], title: name }).catch(err => { if (err && err.name !== "AbortError") download(blob, name); });
+    navigator.share(msg ? { files: [file], title: name, text: msg } : { files: [file], title: name }).then(() => { if (fait) fait(); }, err => { if (err && err.name !== "AbortError") { download(blob, name); if (fait) fait(); } });
     return;
   }
-  download(blob, name);
+  download(blob, name); if (fait) fait();
 }
 function download(blob, name, message) {
   const url = URL.createObjectURL(blob);
@@ -94,9 +118,36 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 function vibrate(ms) { if (navigator.vibrate) navigator.vibrate(ms); }
 function openWhatsApp(phone, text) {
   const p = String(phone || "").replace(/\D/g, "");
-  if (!p) { toast("Ton coach n'a pas indiqué de numéro."); return; }
-  window.location.href = "https://wa.me/" + p + "?text=" + encodeURIComponent(text);
+  if (!p) { toast(S.role === "coach" ? "Il n'a pas de numéro WhatsApp : ajoute-le dans son Profil." : "Ton coach n'a pas indiqué de numéro."); return false; }
+  window.location.href = "https://wa.me/" + p + "?text=" + encodeURIComponent(text); return true;
 }
+/* Numéros écrits à la française, outre-mer compris, remis au format international */
+const INDICATIFS = { "0690": "590", "0691": "590", "0590": "590", "0694": "594", "0594": "594", "0696": "596", "0697": "596", "0596": "596", "0692": "262", "0693": "262", "0639": "262", "0262": "262" };
+function numero(v) {
+  let d = String(v || "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+")) d = d.replace(/\D/g, ""); else { d = d.replace(/\D/g, ""); if (d.startsWith("00")) d = d.slice(2); else if (/^0[1-9]\d{8}$/.test(d)) d = (INDICATIFS[d.slice(0, 4)] || "33") + d.slice(1); }
+  return d.replace(/^330(?=[1-9]\d{8}$)/, "33").slice(0, 15);
+}
+const numeroOk = d => /^[1-9]\d{8,14}$/.test(d);
+function numeroLisible(d) { const m = /^(33)(\d)(\d\d)(\d\d)(\d\d)(\d\d)$/.exec(d) || (/^(590|594|596|262)(\d{3})(\d\d)(\d\d)(\d\d)$/.exec(d)); return m ? "+" + m.slice(1).join(" ") : "+" + d; }
+function champTel(label, valeur, onchange, aide) {
+  const dit = h("span", { class: "hint", "aria-live": "polite" }), maj = v => { const d = numero(v); dit.textContent = !v.trim() ? aide : numeroOk(d) ? "WhatsApp : " + numeroLisible(d) : "Numéro incomplet. " + aide; return d; };
+  const i = input("tel", valeur ? "+" + valeur : "", v => onchange(maj(v)), { inputmode: "tel", autocomplete: "tel", placeholder: "06 12 34 56 78" }); maj(i.value);
+  return h("label", { class: "field" }, [h("span", { class: "lab", text: label }), i, dit]);
+}
+
+/* WhatsApp s'ouvre avec le message prêt, mais seul celui qui l'envoie sait s'il est parti.
+   Rien n'est noté comme envoyé tant qu'il ne l'a pas dit, au retour dans l'app. */
+const ENVOIS = {};
+function attendre(type, infos) { S.envoi = Object.assign({ type, le: new Date().toISOString() }, infos); save(); setTimeout(demanderEnvoi, 6000); }
+function demanderEnvoi() {
+  const e = S.envoi, E = e && ENVOIS[e.type];
+  if (!E || document.visibilityState !== "visible" || dessus() || Date.now() - new Date(e.le) < 1500 || (stack.length && stack[stack.length - 1].view === "session")) return;
+  const clore = f => () => { S.envoi = null; w.remove(); save(); f(e); render(); };
+  const w = sheet("C'est bien parti ?", [h("p", { text: E.question(e) })], [h("button", { class: "btn ghost", text: "Non, recommencer", onclick: clore(E.non) }), h("button", { class: "btn primary", text: "Oui, envoyé", onclick: clore(E.oui) })]);
+}
+document.addEventListener("visibilitychange", () => setTimeout(demanderEnvoi, 700));
+window.addEventListener("pageshow", () => setTimeout(demanderEnvoi, 1200));
 
 /* ---------- Navigation ---------- */
 
@@ -109,6 +160,17 @@ function go(view, params, replace) {
   render();
 }
 function back() { if (stack.length > 1) { stack.pop(); render(); return true; } return false; }
+/* Bouton retour du téléphone : il ferme ce qui est ouvert, puis remonte d'un écran. Il ne quitte l'app que depuis l'accueil. */
+let garde = false;
+const dessus = () => Array.from(document.querySelectorAll(".sheet-wrap, .compteur")).pop();
+const surAccueil = () => stack.length < 2 && !["corps", "progres", "plus"].includes(stack[0] && stack[0].view);
+function poserGarde() { if (!garde && (dessus() || !surAccueil())) { try { history.pushState({ dedans: 1 }, ""); garde = true; } catch (e) { /* navigateur bridé */ } } }
+window.addEventListener("popstate", () => {
+  garde = false; const d = dessus();
+  if (d) d.remove(); else if (!back()) { if (surAccueil()) toast("Encore un retour pour quitter."); else home(); }
+  poserGarde();
+});
+new MutationObserver(poserGarde).observe(document.body, { childList: true });
 const PAGE = document.documentElement.dataset.page || "pax";
 function home() {
   stack = [];
@@ -117,22 +179,46 @@ function home() {
   const P = S.pax;
   if (!P.consent) return go(P.invited ? "invited" : "paxConsent");
   if (P.consent.version !== CONSENT_VERSION && !P.current) return go("paxConsent"); // le texte a changé : on redemande
+  if (P.current && !P.current.items.some(i => i.sets.some(s => s.done)) && Date.now() - new Date(P.current.startedAt) > 6 * 3600000) { P.current = null; save(); } // ouverte pour regarder, rien de noté
   if (P.coach && P.coach.phone && !P.announcedAt && !P.announceSkipped) return go("announce");
   go("paxHome");
 }
 function render() {
   clearTimers();
   const top = stack[stack.length - 1], fn = VIEWS[top.view] || VIEWS.welcome, meme = render.vue === top;
-  const el = fn(top.params); root.replaceChildren(typeof cadre === "function" ? cadre(el) : el);
-  root.classList.toggle("entre", !meme); render.vue = top;
+  let el; try { el = fn(top.params); if (typeof cadre === "function") el = cadre(el); } catch (e) { console.error(e); el = secours(); }
+  document.querySelectorAll(".toast.erreur").forEach(x => x.remove()); // le reproche ne suit pas sur l'écran d'après
+  root.replaceChildren(el); root.classList.toggle("entre", !meme); render.vue = top; poserGarde();
   if (!meme) window.scrollTo(0, 0);
   const f = root.querySelector("h1");
   if (f && !meme) { f.setAttribute("tabindex", "-1"); f.focus({ preventScroll: true }); }
 }
-function toast(msg) {
-  const t = h("div", { class: "toast", role: "status", text: msg });
+/* Un écran a planté : jamais de page blanche, et les données restent récupérables. */
+function secours() {
+  return h("main", { class: "screen" }, [h("header", { class: "top" }, h("h1", { text: "Cet écran a un problème" })), h("div", { class: "body" }, [
+    h("p", { text: "Tes données sont toujours là. Reviens à l'accueil ; si ça recommence, récupère-les et envoie le fichier à " + (S.role === "coach" ? "la personne qui t'aide sur l'app." : "ton coach.") }),
+    h("button", { class: "btn primary big", text: "Revenir à l'accueil", onclick: () => { stack = []; home(); } }),
+    h("button", { class: "btn ghost", text: "Récupérer mes données", onclick: () => shareFile("sauvegarde-nafuu-health.json", { type: "nafuu-sauvegarde", v: 1, date: new Date().toISOString(), data: S }) })])]);
+}
+/* action : [libellé, fonction], pour annuler ce qui vient d'être fait */
+function toast(msg, action) {
+  document.querySelectorAll(".toast").forEach(x => x.remove());
+  const t = h("div", { class: "toast", role: "status" }, [h("span", { text: msg }), action ? h("button", { text: action[0], onclick: () => { t.remove(); action[1](); } }) : null]);
   document.body.append(t);
-  setTimeout(() => t.remove(), 3500);
+  setTimeout(() => t.remove(), action ? 8000 : Math.max(3500, msg.length * 65));
+}
+/* Il manque une réponse : on dit laquelle et on y va. */
+function manque(el, msg) {
+  toast(msg); document.querySelectorAll(".toast").forEach(x => x.classList.add("erreur")); if (!el) return;
+  const c = el.closest(".field, .check, .q, .effort-q") || el; c.classList.add("manque"); c.scrollIntoView({ block: "center" });
+  if (/INPUT|SELECT|TEXTAREA/.test(el.tagName) && el.type !== "checkbox") el.focus({ preventScroll: true });
+  c.addEventListener("input", () => c.classList.remove("manque"), { once: true }); c.addEventListener("click", () => c.classList.remove("manque"), { once: true });
+}
+/* Effacement définitif : il faut écrire le mot demandé. */
+function confirmerEnEcrivant(titre, texte, mot, libelle, onOk) {
+  const plat1 = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  const b = h("button", { class: "btn danger", text: libelle, disabled: true, onclick: () => { w.remove(); onOk(); } });
+  const w = sheet(titre, [h("p", { text: texte }), field("Écris « " + mot + " » pour confirmer", input("text", "", v => { b.disabled = plat1(v) !== plat1(mot); }, { autocomplete: "off", autocapitalize: "off" }))], [h("button", { class: "btn ghost", text: "Annuler", onclick: () => w.remove() }), b]);
 }
 function confirmSheet(title, body, okLabel, onOk, danger) {
   const wrap = h("div", { class: "sheet-wrap", onclick: (e) => { if (e.target === wrap) wrap.remove(); } }, [
@@ -233,14 +319,16 @@ function chips(n0, n1, value, onpick, label) {
   }
   return g;
 }
-function stepper(value, step, min, onchange) {
-  const out = h("output", { class: "val", text: String(value) });
-  let v = value;
-  const set = (nv) => { v = Math.max(min, Math.round(nv * 100) / 100); out.textContent = String(v); onchange(v); };
-  return h("div", { class: "stepper" }, [
-    h("button", { class: "step", "aria-label": "Moins", text: "−", onclick: () => set(v - step) }), out,
-    h("button", { class: "step", "aria-label": "Plus", text: "+", onclick: () => set(v + step) })
-  ]);
+/* Un appui change d'un cran, un appui long défile, et on peut toucher le nombre pour l'écrire. */
+function stepper(value, step, min, onchange, max) {
+  let v = value, long = 0, defile = false; max = max || 9999;
+  const set = nv => { v = Math.min(max, Math.max(min, Math.round(nv * 100) / 100)); out.value = String(v); onchange(v); };
+  const out = h("input", { type: "text", inputmode: "numeric", class: "val", value: String(value), "aria-label": "Nombre", autocomplete: "off",
+    onfocus: () => out.select(), onkeydown: e => { if (e.key === "Enter") out.blur(); }, oninput: () => { const n = num(out.value.replace(",", ".")); if (out.value.trim() && n !== null && n >= min && n <= max) { v = n; onchange(v); } }, onblur: () => { const n = num(out.value.replace(",", ".")); set(out.value.trim() && n !== null ? n : v); } });
+  const lacher = () => { clearTimeout(long); clearInterval(long); };
+  const bouton = (nom, signe, sens) => h("button", { class: "step", "aria-label": nom, text: signe, onclick: () => { if (defile) { defile = false; return; } set(v + sens * step); },
+    onpointerdown: () => { defile = false; lacher(); long = setTimeout(() => { defile = true; long = setInterval(() => set(v + sens * step), 90); }, 450); }, onpointerup: lacher, onpointerleave: lacher, onpointercancel: lacher, oncontextmenu: e => e.preventDefault() });
+  return h("div", { class: "stepper" }, [bouton("Moins", "−", -1), out, bouton("Plus", "+", 1)]);
 }
 function list(items) { return h("ul", { class: "list" }, items.map(x => h("li", null, x))); }
 function navRow(label, sub, onclick, badge, avant) {
@@ -250,28 +338,29 @@ function navRow(label, sub, onclick, badge, avant) {
   ]);
 }
 
-/* Chrono qui compte vers le haut, avec arrêt automatique au plafond */
-function chrono(initial, max, onstop) {
-  let start = null, val = initial || 0;
+/* Chrono de course : il compte vers le haut et reprend où il en est si l'app a été fermée entre-temps. */
+function chrono(initial, max, onstop, memo) {
+  let start = memo && memo.lire() || null, val = initial || 0;
   const disp = h("output", { class: "chrono-val", "aria-live": "off", text: mmss(val) });
   const btn = h("button", { class: "btn primary big", text: "Lancer le chrono" });
   let t = null;
   const stop = () => {
     if (start === null) return;
-    val = Math.round((Date.now() - start) / 1000); start = null;
+    val = Math.round((Date.now() - start) / 1000); if (max) val = Math.min(val, max); start = null; if (memo) memo.ecrire(null);
     clearInterval(t); btn.textContent = "Recommencer"; btn.classList.remove("running");
     disp.textContent = mmss(val); vibrate(80); keepAwake(true); onstop(val);
   };
-  btn.addEventListener("click", () => {
-    if (start !== null) { stop(); return; }
-    start = Date.now(); btn.textContent = "Arrêter"; btn.classList.add("running"); keepAwake(true);
+  btn.addEventListener("click", () => { if (start !== null) { stop(); return; } start = Date.now(); if (memo) memo.ecrire(start); tourne(); });
+  const tourne = () => {
+    btn.textContent = "Arrêter"; btn.classList.add("running"); keepAwake(true);
     t = setInterval(() => {
       const s = (Date.now() - start) / 1000;
       disp.textContent = mmss(s);
       if (max && s >= max) { stop(); vibrate(400); toast("Plafond atteint : " + max + " s."); }
     }, 200);
     timers.push(t);
-  });
+  };
+  if (start !== null) tourne();
   return h("div", { class: "chrono" }, [disp, btn, max ? h("span", { class: "hint", text: "Plafond : " + max + " s" }) : null]);
 }
 
@@ -320,11 +409,23 @@ async function readDataHash(hash) {
   if (!obj) throw new Error("Format inconnu");
   return JSON.stringify(obj);
 }
+/* Un texte collé peut contenir plusieurs messages : chaque lien est ouvert. */
 async function importFromText(text) {
-  const m = /#[zdc]=[A-Za-z0-9_-]+/.exec(String(text || ""));
-  if (!m) { const t = String(text || "").trim(); if (t.startsWith("{")) { handleImport(t); return true; } toast("Aucun lien Nafuu Health trouvé dans ce texte."); return false; }
-  try { const t = await readDataHash(m[0]); if (!t) throw new Error("vide"); handleImport(t); return true; }
-  catch (e) { toast("Lien illisible ou incomplet. Demande qu'on te le renvoie."); return false; }
+  const l = Array.from(new Set(String(text || "").match(/#[zdci]=[A-Za-z0-9_-]+/g) || []));
+  if (!l.length) { const t = String(text || "").trim(); if (t.startsWith("{")) { handleImport(t); return true; } toast("Je ne trouve pas de lien Nafuu Health là-dedans. Copie le message entier, puis recommence."); return false; }
+  let bons = 0;
+  for (const x of l) {
+    if (x.startsWith("#i=")) { if (readInvite(x.slice(3))) { bons++; home(); } continue; }
+    try { const t = await readDataHash(x); if (!t) throw new Error("vide"); handleImport(t); bons++; } catch (e) { toast("Lien coupé ou abîmé. Copie le message entier, ou demande qu'on te le renvoie."); }
+  }
+  if (bons > 1 && S.role === "coach") { home(); toast(bons + " messages importés."); }
+  return bons > 0;
+}
+/* Un appui : on prend ce qui vient d'être copié. Refusé ou impossible : la case reste là pour coller à la main. */
+async function collerEtOuvrir() {
+  let t = ""; try { t = await navigator.clipboard.readText(); } catch (e) { return go("paste", { title: "Coller le lien", main: true }); }
+  if (!t.trim()) return toast("Rien n'est copié. Dans WhatsApp, reste appuyé sur le message, puis Copier.");
+  importFromText(t);
 }
 /* Envoie par WhatsApp un message avec le lien. Trop gros : fichier en secours. */
 async function sendLink(obj, intro, phone, fileName) {
@@ -337,13 +438,14 @@ async function sendLink(obj, intro, phone, fileName) {
   try { await navigator.clipboard.writeText(text); toast("Lien copié : colle-le dans WhatsApp."); } catch (e) { shareFile(fileName, obj, intro); }
 }
 function pasteView(params) {
-  let txt = "";
+  let txt = ""; const zone = area("", v => { txt = v; }, 4);
   return screen(params.title || "Importer", null, [
-    h("p", { text: params.lead || "Dans WhatsApp, reste appuyé sur le message avec le lien, copie-le, puis colle-le ici." }),
-    field("Lien reçu", area("", v => { txt = v; }, 5)),
-    h("button", { class: "btn primary big", text: "Importer", onclick: () => { if (!txt.trim()) return toast("Colle d'abord le lien."); importFromText(txt); } }),
-    h("p", { class: "hint", text: "Tu as reçu un fichier .json à la place ?" }),
-    h("button", { class: "btn ghost", text: "Choisir un fichier", onclick: () => pickFile() })
+    h("ol", { class: "steps" }, [h("li", { text: "Dans WhatsApp, reste appuyé sur le message" + (S.role === "coach" ? " de ton pax" : " de ton coach") + "." }), h("li", { text: "Appuie sur Copier." }), h("li", { text: params.main ? "Colle-le dans la case, puis appuie sur Ouvrir." : "Reviens ici et appuie sur le bouton." })]),
+    params.main ? null : h("button", { class: "btn primary big", text: "Coller et ouvrir", onclick: collerEtOuvrir }),
+    params.lead ? h("p", { class: "hint", text: params.lead }) : null,
+    field(params.main ? "Colle le message ici" : "Ou colle-le à la main", zone),
+    h("button", { class: params.main ? "btn primary big" : "btn ghost", text: "Ouvrir", onclick: () => { if (!txt.trim()) return manque(zone, "Colle d'abord le message."); importFromText(txt); } }),
+    h("button", { class: "link", text: "J'ai reçu un fichier à la place", onclick: () => pickFile() })
   ]);
 }
 
@@ -368,69 +470,89 @@ function b64urlDecode(t) {
 function inviteLink(p) { return APP_URL + "#i=" + b64urlEncode({ c: S.coach.name, p: S.coach.phone, i: p.id, n: p.name, b: p.boite ? p.boite.id : undefined, k: p.boite ? p.boite.cle : undefined }); }
 function sendInvite(p) {
   if (!p.phone) { toast("Indique d'abord le WhatsApp de " + p.name + ", dans Contact."); return; }
+  if (GH.pret() && !p.boite) p.boite = nouvelleBoite(); // l'invitation porte la clé : le programme pourra arriver tout seul
   const first = p.name.split(" ")[0];
   const text = "Salut " + first + ", c'est " + S.coach.name + ", ton coach. Je te suis maintenant avec l'app Nafuu Health. " +
     "Ouvre ce lien, installe l'app et suis les étapes : " + inviteLink(p);
-  p.invitedAt = new Date().toISOString(); save();
-  openWhatsApp(p.phone, text);
-  render();
+  attendre("invitation", { id: p.id }); openWhatsApp(p.phone, text);
 }
 function announceText() {
   const P = S.pax;
   return "Salut " + (P.coach && P.coach.name ? P.coach.name : "coach") + ", c'est " + (P.profile.firstName || "ton pax") +
     ". J'ai installé Nafuu Health, c'est bon pour moi" + (P.program ? ", j'ai bien reçu mon programme." : ", j'attends mon programme.");
 }
-function readInvite() {
-  const m = /^#i=([A-Za-z0-9_-]+)$/.exec(location.hash || "");
-  if (!m) return;
-  history.replaceState(null, "", location.pathname + location.search);
+/* Un espace coach ouvert par erreur, resté vide : l'invitation passe devant. */
+function espaceVide() { return S.role === "coach" && S.coach && !S.coach.pax.length && !S.coach.gh; }
+function readInvite(texte) {
+  const m = texte ? [null, texte] : /^#i=([A-Za-z0-9_-]+)$/.exec(location.hash || "");
+  if (!m) return false;
+  if (!texte) history.replaceState(null, "", location.pathname + location.search);
   const inv = b64urlDecode(m[1]);
-  if (!inv) { toast("Lien d'invitation illisible. Demande à ton coach de te le renvoyer."); return; }
-  if (S.role === "coach") return;
+  if (!inv) { toast("Lien d'invitation coupé ou abîmé. Demande à ton coach de te le renvoyer."); return false; }
+  if (espaceVide()) S = { v: 1, role: null };
+  if (S.role === "coach") { toast("C'est une invitation pour un pax : elle s'ouvre sur son téléphone, pas dans ton espace coach."); return false; }
+  if (S.pax && S.pax.invitation === m[1]) return true; // déjà lue : l'icône de l'iPhone la rouvre à chaque lancement
   S.role = "pax";
   S.pax = S.pax || newPax();
-  if (S.pax.paxId && S.pax.paxId !== inv.paxId && S.pax.sessions.length) { toast("Cette app suit déjà un autre profil."); return; }
+  if (S.pax.paxId && S.pax.paxId !== inv.paxId && S.pax.sessions.length) { toast("Cette app suit déjà un autre profil. Pour en changer, efface d'abord tes données dans Plus."); return false; }
+  S.pax.invitation = m[1];
   S.pax.paxId = inv.paxId;
   S.pax.coach = { name: inv.coachName, phone: inv.coachPhone };
   if (!S.pax.profile.firstName) S.pax.profile.firstName = inv.paxName.split(" ")[0];
   S.pax.invited = true;
   if (inv.boite) S.pax.boite = inv.boite;
-  save();
+  save(); return true;
 }
 
 /* ---------- Installation (version web) ---------- */
 
 let installPrompt = null;
-window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; const v = stack.length && stack[stack.length - 1].view; if (v === "invited" || v === "install") render(); });
+window.addEventListener("appinstalled", () => { installPrompt = null; toast("Installée. Ouvre-la maintenant depuis son icône."); });
 function isInstalled() { return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; }
 function isIOS() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
-function installRow() { return isInstalled() ? null : navRow("Installer l'app sur ce téléphone", "Pour l'ouvrir comme une app, même sans réseau", () => go("install")); }
+function installRow() { return isInstalled() ? null : navRow("Installer l'app sur cet appareil", "Pour l'ouvrir comme une app, même sans réseau", () => go("install")); }
+async function lancerInstall() { const x = installPrompt; if (!x) return go("install"); installPrompt = null; x.prompt(); try { await x.userChoice; } catch (e) { /* refusé */ } render(); }
+/* iPhone : l'app installée ne voit pas les données de Safari. On garde l'invitation dans l'adresse, que l'icône retient,
+   et on donne de quoi la recoller si l'iPhone l'oublie. Rien ne part sur le réseau : ce qui suit # reste dans le téléphone. */
+function preparerIcone() {
+  if (PAGE !== "pax" || !isIOS() || isInstalled() || !S.pax || !S.pax.invitation) return;
+  const m = document.querySelector('link[rel="manifest"]'); if (m) m.remove();
+  if (!location.hash) history.replaceState(history.state, "", location.pathname + "#i=" + S.pax.invitation);
+}
+async function bagage() { return S.pax && S.pax.consent ? makeDataLink({ type: "nafuu-sauvegarde", v: 1, date: new Date().toISOString(), data: S }) : S.pax && S.pax.invitation ? APP_URL + "#i=" + S.pax.invitation : APP_URL; }
+async function copierBagage() {
+  const aDesDonnees = S.pax && S.pax.consent;
+  try { await navigator.clipboard.writeText(await bagage()); toast(aDesDonnees ? "Tes données sont copiées. Installe l'app, puis colle-les au premier lancement." : "Invitation copiée."); }
+  catch (e) { toast("Copie impossible ici. Dans WhatsApp, reste appuyé sur le message de ton coach, puis Copier."); }
+}
+const PICTO_PARTAGE = "M12 15V3M8 7l4-4 4 4M7 10H5v11h14V10h-2", PICTO_AJOUT = "M5 4h14v16H5zM12 8v8M8 12h8";
+function picto(d) { return svg("svg", { viewBox: "0 0 24 24", class: "picto", "aria-hidden": "true" }, [svg("path", { d, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" })]); }
+function etapesIPhone() {
+  const donnees = S.pax && S.pax.consent, inv = S.pax && (S.pax.invitation || donnees), l = [];
+  if (inv) l.push(h("li", null, [h("strong", { text: donnees ? "Copie tes données" : "Copie ton invitation" }), h("p", { text: "L'iPhone sépare Safari et l'app. Ça sert à te retrouver si l'app s'ouvre vide." }), h("button", { class: "btn ghost small", text: "Copier", onclick: copierBagage })]));
+  l.push(h("li", null, [h("strong", null, ["Appuie sur Partager", picto(PICTO_PARTAGE)]), h("p", { text: "Dans la barre de Safari. Tu ne le vois pas ? Il est derrière les trois points." })]),
+    h("li", null, [h("strong", null, ["Choisis « Sur l'écran d'accueil »", picto(PICTO_AJOUT)]), h("p", { text: "Fais défiler la liste si besoin, puis appuie sur Ajouter." })]),
+    h("li", null, [h("strong", { text: "Ouvre Nafuu Health depuis son icône" }), h("p", { text: inv ? "Si elle te demande une invitation, appuie sur « J'ai une invitation ». C'est tout." : "Toujours depuis l'icône, plus depuis Safari." })]));
+  return h("ol", { class: "etapes" }, l);
+}
 
 function vueInstaller() {
-  const kids = [];
-  if (installPrompt) {
-    kids.push(h("button", { class: "btn primary big", text: "Installer Nafuu Health", onclick: () => {
-      installPrompt.prompt(); installPrompt.userChoice.finally(() => { installPrompt = null; render(); });
-    } }));
-  } else if (isIOS()) {
-    kids.push(h("p", { text: "Sur iPhone, dans Safari :" }), h("ol", { class: "steps" }, [
-      h("li", { text: "Appuie sur le bouton Partager, le carré avec une flèche vers le haut." }),
-      h("li", { text: "Choisis « Sur l'écran d'accueil »." }),
-      h("li", { text: "Laisse « Ouvrir comme app web » activé, puis appuie sur Ajouter." }),
-      h("li", { text: "Ouvre ensuite Nafuu Health depuis son icône, pas depuis Safari : c'est là que tes données sont gardées." })
-    ]));
-  } else {
-    kids.push(h("p", { text: "Sur Android, dans Chrome :" }), h("ol", { class: "steps" }, [
-      h("li", { text: "Appuie sur les trois points en haut à droite." }),
-      h("li", { text: "Choisis « Ajouter à l'écran d'accueil » puis « Installer »." }),
-      h("li", { text: "Ouvre ensuite Nafuu Health depuis son icône." })
-    ]));
-  }
-  kids.push(h("p", { class: "hint", text: "Une fois installée, l'app marche sans réseau. Tes données restent sur ce téléphone, dans l'app." }));
+  const kids = [], android = /Android/.test(navigator.userAgent);
+  preparerIcone();
+  if (isInstalled()) return screen("Installer l'app", null, [h("p", { text: "C'est déjà fait : tu es dans l'app installée." })]);
+  if (installPrompt) kids.push(h("button", { class: "btn primary big", text: "Installer Nafuu Health", onclick: lancerInstall }));
+  else if (isIOS()) kids.push(etapesIPhone());
+  else kids.push(h("ol", { class: "etapes" }, android ? [
+    h("li", null, [h("strong", { text: "Appuie sur les trois points" }), h("p", { text: "En haut à droite de Chrome. Sur Samsung Internet, ce sont trois traits en bas." })]),
+    h("li", null, [h("strong", { text: "Choisis « Ajouter à l'écran d'accueil »" }), h("p", { text: "Puis « Installer »." })]),
+    h("li", null, [h("strong", { text: "Ouvre Nafuu Health depuis son icône" })])
+  ] : [h("li", null, [h("strong", { text: "Dans Chrome ou Edge" }), h("p", { text: "Appuie sur l'icône d'installation, à droite dans la barre d'adresse." })]), h("li", null, [h("strong", { text: "Dans Safari sur Mac" }), h("p", { text: "Menu Fichier, puis « Ajouter au Dock »." })])]));
+  kids.push(h("p", { class: "hint", text: "Une fois installée, l'app marche sans réseau. Tes données restent dans l'app, sur cet appareil." }));
   return screen("Installer l'app", null, kids);
 }
 
 const VIEWS = {};
 VIEWS.paste = pasteView;
 VIEWS.install = vueInstaller;
-function wipe() { try { localStorage.removeItem(KEY); if (window.caches) caches.delete("nafuu-health-veille"); } catch (e) { /* rien */ } S = { v: 1, role: null }; keepAwake(false); stack = []; if (PAGE === "coach") location.href = "./"; else go("welcome"); }
+function wipe() { try { localStorage.removeItem(KEY); if (window.caches) caches.delete("nafuu-health-veille"); } catch (e) { /* rien */ } S = { v: 1, role: null }; ecrit = null; keepAwake(false); stack = []; if (PAGE === "coach") location.href = "./"; else go("welcome"); }

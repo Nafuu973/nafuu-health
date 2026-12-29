@@ -34,7 +34,8 @@
 .i-row .hint { order: -1; }
 .i-row .stepper { grid-template-columns: 46px 1fr 46px; }
 .i-row .step { height: 48px; font-size: 1.4rem; }
-.i-row .val { font-size: 1.7rem; letter-spacing: -.03em; }
+.i-row input[type="text"].val { font-size: 1.7rem; letter-spacing: -.03em; min-height: 48px; }
+.cycle { margin: .8rem 0 .4rem; }
 .cal-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
 .cal-h { text-align: center; font-size: .8rem; color: var(--gris); }
 .cal-d { position: relative; min-height: 46px; border: 1px solid var(--trait); display: grid; place-items: center; }
@@ -59,8 +60,9 @@
 .nsess-row { display: grid; gap: .8rem; }
 .nsess-h { font-weight: 700; }
 
-@media (min-width: 900px) {
-  .cadre { display: grid; grid-template-columns: 310px minmax(0, 1fr); min-height: 100dvh; }
+/* iPad, debout ou couché : la liste des pax reste à gauche */
+@media (min-width: 800px) {
+  .cadre { display: grid; grid-template-columns: clamp(250px, 26vw, 310px) minmax(0, 1fr); min-height: 100dvh; }
   .cote { display: flex; flex-direction: column; gap: .2rem; position: sticky; top: 0; height: 100dvh; overflow-y: auto; background: var(--bloc); color: #fff; padding: calc(1.2rem + env(safe-area-inset-top)) 1rem 1rem; --encre: #ffffff; --trait: rgba(255,255,255,.28); --gris: #a9cfca; --muscle: #ff6a5e; }
   .cote ul { list-style: none; }
   .cote h2 { margin: 1.1rem .6rem .2rem; font-size: .92rem; color: var(--gris); }
@@ -72,10 +74,10 @@
   .cote-bas { margin-top: auto; padding-top: 1rem; }
   .cote-bas .hint { padding: .5rem .6rem 0; }
   .cadre .screen { max-width: 900px; width: 100%; margin: 0; }
-  .cadre .top, .cadre .body, .cadre .foot { padding-inline: 2.2rem; }
+  .cadre .top, .cadre .body, .cadre .foot { padding-inline: clamp(1.4rem, 2.6vw, 2.2rem); }
   .cadre .large h1 { font-size: 3rem; }
   .seulement-tel { display: none; }
-  .duo { grid-template-columns: minmax(230px, 5fr) 7fr; gap: 1.8rem; align-items: center; }
+  .duo { grid-template-columns: minmax(210px, 5fr) 7fr; gap: 1.8rem; align-items: center; }
   .scene.charge { height: 430px; }
   .cadre .liste-ex { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2rem; }
   .cadre .liste-ex li { border-top: 1px solid var(--trait); }

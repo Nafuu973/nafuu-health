@@ -3,62 +3,62 @@
 
 VIEWS.welcome = function () {
   return screen("Nafuu Health", "Comprends chaque geste. Finis tes répétitions.", [
-    h("button", { class: "choice", onclick: () => { S.role = "pax"; S.pax = S.pax || newPax(); save(); go("paxConsent", {}, true); } }, [
-      h("span", { class: "c-title", text: "Je suis suivi par un coach" }),
-      h("span", { class: "c-sub", text: "Je reçois mon programme et je fais mes séances." })
+    h("button", { class: "choice forte", onclick: collerEtOuvrir }, [
+      h("span", { class: "c-title", text: "J'ai une invitation" }),
+      h("span", { class: "c-sub", text: "Copie le message de ton coach dans WhatsApp, puis appuie ici." })
     ]),
-    h("button", { class: "choice", onclick: () => { location.href = "coach.html"; } }, [
-      h("span", { class: "c-title", text: "Je suis le coach" }),
-      h("span", { class: "c-sub", text: "Je crée les programmes et je suis mes pax." })
+    h("button", { class: "choice", onclick: () => { S.pax = S.pax || newPax(); go("paxConsent"); } }, [
+      h("span", { class: "c-title", text: "Je n'en ai pas encore" }),
+      h("span", { class: "c-sub", text: "Je découvre l'app, mon coach m'enverra son lien après." })
     ]),
-    h("button", { class: "link", text: "Restaurer une sauvegarde", onclick: () => pickFile() }),
-    isInstalled() ? null : h("nav", { class: "menu" }, [installRow()])
+    h("nav", { class: "menu" }, [installRow(), navRow("Restaurer une sauvegarde", "Un fichier que tu as gardé", () => pickFile()), navRow("Espace coach", "Pour créer des programmes et suivre des pax", () => { location.href = "coach.html"; })])
   ], { noBack: true, large: true, scene: scene("accueil", ANIMS.tractions, { attaches: true, bas: [h("p", { text: "Le grand dorsal rapproche le bras du bassin." })] }) });
 };
 
 VIEWS.invited = function () {
   const P = S.pax, coach = P.coach && P.coach.name ? P.coach.name : "Ton coach";
-  return screen(coach + " est ton coach", "Bienvenue sur Nafuu Health", [
-    h("p", { class: "lead", text: coach + " va suivre tes séances avec cette app : ton programme, tes progrès, et tes questions sur chaque exercice." }),
-    isInstalled() ? null : h("section", { class: "info" }, [
-      h("h2", { text: "D'abord, installe l'app" }),
-      h("p", { text: "Installe-la sur ton téléphone, puis ouvre-la toujours depuis son icône. C'est là que tes données sont gardées." }),
-      h("button", { class: "btn primary", text: "Installer l'app", onclick: () => go("install") }),
-      h("p", { class: "hint", text: "Sur iPhone, l'app installée repart de zéro. Ouvre-la, choisis « Je suis suivi par un coach », puis dans Plus, « Ouvrir un lien de mon coach », colle le lien d'invitation." })
-    ]),
-    h("ol", { class: "steps" }, [
-      h("li", { text: "Tu remplis ton prénom et tu acceptes les conditions." }),
-      h("li", { text: "Tu préviens " + coach + " que tu es prêt, en un appui." }),
-      h("li", { text: P.boite ? "Ton programme arrive ensuite tout seul dans l'app." : coach + " t'envoie ton programme sur WhatsApp, tu l'ouvres avec Nafuu Health." })
+  const suite = () => go("paxConsent"), sc = scene("accueil", ANIMS.tractions, { classe: "basse", attaches: true });
+  // iPhone : tout ce qui serait rempli dans Safari serait perdu dans l'app. On installe d'abord, un seul chemin.
+  if (isIOS() && !isInstalled()) { preparerIcone(); return screen(coach + " est ton coach", "Installe d'abord l'app, ça prend une minute.", [etapesIPhone(),
+    h("button", { class: "link", text: "Continuer dans Safari sans installer", onclick: () => confirmSheet("Rester dans Safari ?", "Safari peut effacer tes séances si tu n'ouvres pas le site pendant 7 jours, et l'app installée plus tard ne les retrouvera pas toute seule.", "Continuer quand même", suite) })
+  ], { noBack: true, scene: sc }); }
+  return screen(coach + " est ton coach", "Ton programme, tes progrès et tes questions, au même endroit.", [
+    h("ol", { class: "etapes" }, [
+      isInstalled() ? null : h("li", null, [h("strong", { text: "Tu installes l'app" }), h("p", { text: "Elle s'ouvre ensuite depuis son icône, même sans réseau." }), installPrompt ? null : h("button", { class: "btn ghost small", text: "Voir comment", onclick: () => go("install") })]),
+      h("li", null, [h("strong", { text: "Tu te présentes" }), h("p", { text: "Ton prénom, ta date de naissance et ton accord." })]),
+      h("li", null, [h("strong", { text: "Tu préviens " + coach }), h("p", { text: P.boite ? "Ton programme arrive ensuite tout seul ici." : "Il t'envoie ton programme sur WhatsApp : tu appuies sur le lien." })])
     ])
-  ], { noBack: true, foot: [h("button", { class: "btn primary big", text: "Continuer", onclick: () => go("paxConsent", {}, true) })] });
+  ], { noBack: true, scene: sc, foot: installPrompt ? [h("button", { class: "btn ghost", text: "Sans installer", onclick: suite }), h("button", { class: "btn primary", text: "Installer l'app", onclick: async () => { await lancerInstall(); } })]
+    : [h("button", { class: "btn primary big", text: isInstalled() ? "C'est parti" : "Continuer", onclick: suite })] });
 };
 VIEWS.announce = function () {
   const P = S.pax, coach = P.coach && P.coach.name ? P.coach.name : "ton coach";
-  return screen("Préviens " + coach, null, [
-    h("p", { text: "Envoie-lui un message pour lui dire que tu es prêt. Il saura que tu as bien installé l'app" + (P.program ? "." : " et t'enverra ton programme.") }),
-    h("p", { class: "hint", text: "Message envoyé : « " + announceText() + " »" })
-  ], { noBack: true, foot: [
+  return screen("Dis à " + coach + " que c'est bon", null, [
+    h("p", { text: "Il attend ton message pour " + (P.program ? "commencer à te suivre." : "t'envoyer ton programme.") + " Tout est écrit, tu n'as qu'à appuyer sur Envoyer dans WhatsApp." }),
+    h("blockquote", { class: "bulle", text: announceText() })
+  ], { noBack: true, large: true, scene: scene("annonce", ANIMS.repos, { classe: "basse" }), foot: [
     h("button", { class: "btn ghost", text: "Plus tard", onclick: () => { P.announceSkipped = true; save(); home(); } }),
-    h("button", { class: "btn primary", text: "Prévenir sur WhatsApp", onclick: () => { P.announcedAt = new Date().toISOString(); save(); openWhatsApp(P.coach.phone, announceText()); home(); } })
+    h("button", { class: "btn primary", text: "Prévenir sur WhatsApp", onclick: () => { attendre("annonce"); openWhatsApp(P.coach.phone, announceText()); } })
   ] });
 };
 
 /* ----- Pax : consentement ----- */
 
 VIEWS.paxConsent = function () {
-  const P = S.pax;
+  const P = S.pax = S.pax || newPax();
   const d = { firstName: P.profile.firstName || "", birth: P.profile.birth || "", cgu: false, health: false, parentName: "", parentOk: false };
+  const coche = k => h("input", { type: "checkbox", onchange: e => { d[k] = e.target.checked; } }), nomParent = input("text", "", v => { d.parentName = v; }), cParent = coche("parentOk"), cCgu = coche("cgu"), cSante = coche("health");
+  const prenomI = input("text", d.firstName, v => { d.firstName = v; }, { autocomplete: "given-name" });
   const parentBox = h("div", { class: "parent hidden" }, [
     h("p", { class: "warn", text: "Tu as moins de 18 ans : un parent doit lire cette page avec toi et donner son accord." }),
-    field("Nom du parent", input("text", "", v => { d.parentName = v; })),
-    h("label", { class: "check" }, [h("input", { type: "checkbox", onchange: e => { d.parentOk = e.target.checked; } }),
+    field("Nom du parent", nomParent),
+    h("label", { class: "check" }, [cParent,
       h("span", { text: "Je suis son parent et j'accepte qu'il ou elle utilise l'app." })])
   ]);
-  const birth = input("date", d.birth, v => { d.birth = v; const a = ageFrom(v); parentBox.classList.toggle("hidden", !(a !== null && a < 18)); });
+  const birth = input("date", d.birth, v => { d.birth = v; const a = ageFrom(v); parentBox.classList.toggle("hidden", !(a !== null && a < 18)); }, { min: "1920-01-01", max: new Date().toISOString().slice(0, 10), autocomplete: "bday" });
   const deja = !!P.consent;
   return screen(deja ? "Ce qui change pour tes données" : "Avant de commencer", deja ? "Relis et donne ton accord pour continuer. Tes séances sont toujours là." : null, [
-    field("Ton prénom", input("text", d.firstName, v => { d.firstName = v; }, { autocomplete: "given-name" })),
+    field("Ton prénom", prenomI),
     field("Ta date de naissance", birth),
     parentBox,
     h("section", { class: "info" }, [
@@ -72,18 +72,20 @@ VIEWS.paxConsent = function () {
       ]),
       h("p", { class: "warn", text: "Cette app ne remplace pas un avis médical. En cas de doute sur ta santé, vois un médecin avant de commencer." })
     ]),
-    h("label", { class: "check" }, [h("input", { type: "checkbox", onchange: e => { d.cgu = e.target.checked; } }),
+    h("label", { class: "check" }, [cCgu,
       h("span", { text: "J'ai lu comment l'app utilise mes données et j'accepte de l'utiliser." })]),
-    h("label", { class: "check" }, [h("input", { type: "checkbox", onchange: e => { d.health = e.target.checked; } }),
+    h("label", { class: "check" }, [cSante,
       h("span", { text: "J'accepte que l'app enregistre des données sur ma santé (douleurs, blessures, mesures, pouls), et que je puisse les envoyer à mon coach." })]),
     h("p", { class: "hint", text: "Sans cette deuxième case, l'app ne peut pas suivre tes séances ni ton test : elles contiennent ces informations." })
   ], { foot: [h("button", { class: "btn primary big", text: deja ? "Continuer" : "Commencer", onclick: () => {
-    if (!d.firstName.trim()) return toast("Indique ton prénom.");
+    if (!d.firstName.trim()) return manque(prenomI, "Écris ton prénom.");
     const a = ageFrom(d.birth);
-    if (a === null || a < 5 || a > 110) return toast("Indique ta date de naissance.");
-    if (!d.cgu || !d.health) return toast("Coche les deux cases pour continuer.");
-    if (a < 18 && (!d.parentName.trim() || !d.parentOk)) return toast("L'accord d'un parent est nécessaire.");
-    S.pax.profile = { firstName: d.firstName.trim().slice(0, 80), birth: d.birth };
+    if (a === null) return manque(birth, d.birth ? "Vérifie l'année de ta date de naissance." : "Indique ta date de naissance.");
+    if (a < 18 && !d.parentName.trim()) return manque(nomParent, "Écris le nom de ton parent.");
+    if (a < 18 && !d.parentOk) return manque(cParent, "Ton parent doit cocher cette case.");
+    if (!d.cgu) return manque(cCgu, "Coche cette case pour continuer.");
+    if (!d.health) return manque(cSante, "Coche aussi cette case : sans elle, l'app ne peut pas suivre tes séances.");
+    S.role = "pax"; S.pax.profile = { firstName: d.firstName.trim().slice(0, 80), birth: d.birth };
     S.pax.consent = { date: new Date().toISOString(), cgu: true, health: true, version: CONSENT_VERSION, parent: a < 18 ? d.parentName.trim().slice(0, 80) : "" };
     save(); home();
   } })] });
@@ -91,6 +93,7 @@ VIEWS.paxConsent = function () {
 
 /* ---------- Accueil ---------- */
 
+const nomCoach = () => (S.pax.coach && S.pax.coach.name) || "ton coach";
 const ONGLETS = [["paxHome", "Séance"], ["corps", "Corps"], ["progres", "Progrès"], ["plus", "Plus"]];
 const PICTOS = { paxHome: "M5 4v16M10 4v16M15 4v16M3 15 20 8", corps: "M12 3a2.4 2.4 0 1 1 0 4.8A2.4 2.4 0 0 1 12 3M5 10.2l5-1h4l5 1M10 9.4V14l-1.6 7M14 9.4V14l1.6 7", progres: "M4 20V14M10 20V10M16 20V6M21 20H2", plus: "M4 7h16M4 12h16M4 17h16" };
 function navBas(actif) {
@@ -103,19 +106,27 @@ function mesureDue() { const P = S.pax, lm = P.measures.reduce((a, m) => (!a || 
 /* Où en est le pax dans son cycle, vu de son téléphone */
 function monCycle() {
   const pr = S.pax.program; if (!pr) return null;
-  const deb = pr.cycleStart || pr.issuedAt, nums = new Set(pr.sessions.map(s => s.num)).size, total = nums * (pr.cycleWeeks || 4);
+  const deb = pr.cycleStart || pr.issuedAt, nums = new Set(pr.sessions.map(s => s.num)).size, total = (pr.parSeances ? nums : pr.perWeek || nums) * (pr.cycleWeeks || 4);
   const faits = S.pax.sessions.filter(s => !deb || s.date >= deb).length, j = daysSince(deb);
-  return { total, faits: Math.min(faits, total), nums, semaine: j === null ? 1 : Math.max(1, Math.min(pr.cycleWeeks, Math.floor(j / 7) + 1)), semaines: pr.cycleWeeks, fini: faits >= total };
+  return { total, faits: Math.min(faits, total), nums, parSeances: !!pr.parSeances, groupe: pr.parSeances ? nums : pr.perWeek || nums, semaine: j === null ? 1 : Math.max(1, Math.min(pr.cycleWeeks, Math.floor(j / 7) + 1)), semaines: pr.cycleWeeks, fini: faits >= total };
 }
 VIEWS.paxHome = function () {
   const P = S.pax, prog = P.program, coach = P.coach && P.coach.name ? P.coach.name : "Ton coach", kids = [];
   if (P.nouveau) kids.push(blocNouveau(P, coach));
+  if (isIOS() && !isInstalled()) kids.push(h("section", { class: "nouveau" }, [h("h2", { text: "Installe l'app pour garder tes séances" }), h("p", { text: "Safari peut effacer tes données si tu n'ouvres pas le site pendant 7 jours." }), h("button", { class: "btn ghost", text: "Voir comment", onclick: () => go("install") })]));
+  const na = aEnvoyer(), dejaFait = P.sessions.length && daysSince(P.sessions[P.sessions.length - 1].date) === 0; if (na && !P.current) kids.push(h("section", { class: "nouveau" }, [h("h2", { text: aEnvoyerTexte() }), h("p", { text: "Sans elle, " + (P.coach && P.coach.name ? P.coach.name : "ton coach") + " ne peut pas régler la suite." }), h("button", { class: "btn " + (dejaFait || !prog ? "primary" : "ghost"), text: "Envoyer sur WhatsApp", onclick: () => sendReport() })]));
   if (P.testRequest || (!P.testRecu && !P.tests.length && !P.sessions.length && !P.current)) kids.push(h("section", { class: "bloc-test" }, [
     h("h2", { text: P.testRequest ? coach + " te demande le test" : "Commence par le test" }),
     h("p", { text: P.testRequest && P.testRequest.message ? P.testRequest.message : "Il sert à régler ton programme à ton niveau. Tu peux le faire en plusieurs fois." }),
     h("button", { class: prog ? "btn ghost" : "btn primary big", text: P.testDraft ? "Reprendre le test" : "Faire le test", onclick: () => go("test") })]));
   if (P.current) {
     const C = P.current, it = C.items[Math.max(0, Math.min(C.step, C.items.length - 1))];
+    if (oubliee(C)) return screen("Séance " + C.num, "Commencée le " + shortDate(C.startedAt) + ", jamais enregistrée", kids.concat([
+      h("p", { text: "Tu as noté " + C.items.reduce((a, i) => a + i.sets.filter(s => s.done).length, 0) + " séries. Enregistre-les, ou reprends là où tu en étais." }),
+      h("button", { class: "btn primary big", text: "Enregistrer ce que j'ai fait", onclick: () => { C.step = C.items.length; save(); go("session"); } }),
+      h("button", { class: "btn ghost", text: "Reprendre la séance", onclick: () => { C.lastDoneAt = new Date().toISOString(); save(); go("session"); } }),
+      h("button", { class: "link", text: "Effacer cette séance", onclick: () => confirmSheet("Effacer cette séance ?", "Les séries que tu avais notées seront perdues.", "Effacer", () => { P.current = null; save(); render(); }, true) })
+    ]), { noBack: true, large: true, nav: "paxHome", scene: scene("accueil-cours", animDe(it.exId, it.name) || ANIMS.repos, { classe: "haute" }) });
     return screen("Séance " + C.num, "En cours, " + C.title.toLowerCase(), kids.concat([
       h("button", { class: "btn primary big", text: "Reprendre", onclick: () => go("session") }),
       h("button", { class: "link", text: "Abandonner cette séance", onclick: () => confirmSheet("Abandonner la séance ?", "Ce que tu as déjà noté dans cette séance sera effacé.", "Abandonner", () => { P.current = null; save(); render(); }, true) })
@@ -124,8 +135,8 @@ VIEWS.paxHome = function () {
   if (!prog) {
     return screen("Salut " + (P.profile.firstName || ""), P.tests.length ? "Test fait. " + coach + " prépare ton programme." : null, kids.concat([
       h("p", { text: P.boite ? "Ton programme arrivera ici tout seul dès que " + coach + " l'aura validé." : coach + " t'envoie un lien sur WhatsApp. Appuie dessus, ton programme s'installe ici." }),
-      h("button", { class: "btn ghost", text: "Ouvrir un lien de mon coach", onclick: () => go("paste", { title: "Ouvrir un lien" }) }),
-      h("button", { class: "link", text: "Essayer avec le programme type", onclick: () => importProgram(sampleProgram()) })
+      h("button", { class: "btn ghost", text: "J'ai reçu un lien", onclick: () => go("paste", { title: "Ouvrir un lien" }) }),
+      P.coach ? null : h("button", { class: "link", text: "Essayer avec le programme type", onclick: () => importProgram(sampleProgram()) })
     ]), { noBack: true, large: true, nav: "paxHome", scene: scene("accueil-vide", ANIMS["squat-lent"], { classe: "haute", attaches: true }) });
   }
   const opts = prog.sessions.filter(s => s.num === P.nextNum), lieux = opts.map(s => s.lieu);
@@ -134,20 +145,40 @@ VIEWS.paxHome = function () {
   const last = P.sessions[P.sessions.length - 1], ds = last ? daysSince(last.date) : null, cy = monCycle();
   const vus = items.filter(i => animDe(i.exId, exs[i.exId].name)), nom = h("button", { class: "scene-nom" });
   let k = 0;
-  const sc = scene("accueil-" + s.num + s.lieu + prog.issuedAt, vus.length ? animDe(vus[0].exId, exs[vus[0].exId].name) : ANIMS.repos, { classe: "haute", label: "Les exercices de ta prochaine séance", bas: [nom] });
+  const sc = scene("accueil-" + s.num + s.lieu + prog.issuedAt, vus.length ? animDe(vus[0].exId, exs[vus[0].exId].name) : ANIMS.repos, { classe: kids.length ? "basse" : "haute", vue: kids.length ? { dy: .2, zoom: .74 } : {}, label: "Les exercices de ta prochaine séance", bas: [nom] });
   const montre = () => { if (!vus.length) return; const e = exs[vus[k].exId]; nom.textContent = e.name; nom.onclick = () => go("exercice", { id: e.id }); scenes.tete.vue.regle({ anim: animDe(e.id, e.name), t: 0, dyaw: 0 }); };
   montre(); if (vus.length > 1) timers.push(setInterval(() => { if (document.hidden) return; k = (k + 1) % vus.length; montre(); }, 6500));
   kids.push(
     lieux.length > 1 ? segment(lieux.map(l => [l, l === "salle" ? "À la salle" : "À la maison"]), lieu, v => { P.lieu = v; save(); render(); }, "Lieu") : null,
-    isDeloadWeek() ? h("p", { class: "note", text: "Semaine allégée : une série de moins par exercice, effort 6 au plus." }) : null,
+    isDeloadWeek() ? h("p", { class: "note", text: (cy.parSeances ? "Fin de cycle allégée" : "Semaine allégée") + " : une série de moins par exercice, effort 6 au plus." }) : null,
     ds !== null && ds <= 1 ? h("p", { class: "note", text: "Ta dernière séance est toute proche. Prends au moins un jour de repos entre deux séances." }) : null,
-    h("button", { class: "btn primary big", text: "Commencer", onclick: () => go("forme", { num: s.num, lieu: s.lieu }) }),
-    h("section", null, [h("h2", { text: cy.fini ? "Cycle terminé" : "Ton cycle, semaine " + cy.semaine + " sur " + cy.semaines }),
-      batons(cy.total, cy.faits, cy.nums, { enCours: true, classe: "grands", label: cy.faits + " séances faites sur " + cy.total }),
+    h("button", { class: "btn big " + (dejaFait && na ? "ghost" : "primary"), text: "Commencer", onclick: () => go(santeAVoir() ? "santeAvant" : "forme", { num: s.num, lieu: s.lieu }) }),
+    h("section", null, [h("h2", { text: cy.fini ? "Cycle terminé" : cy.parSeances ? "Ton cycle, à ton rythme" : "Ton cycle, semaine " + cy.semaine + " sur " + cy.semaines }),
+      batons(cy.total, cy.faits, cy.groupe, { enCours: true, classe: "grands", label: cy.faits + " séances faites sur " + cy.total }),
       h("p", { class: "hint", text: cy.fini ? coach + " prépare la suite." : cy.faits + " séance" + (cy.faits > 1 ? "s" : "") + " sur " + cy.total + (last ? ". La dernière " + ilya(ds) + "." : ".") })]),
     h("section", null, [h("h2", { text: "Au programme" }), h("ul", { class: "liste-ex" }, items.map(i => ligneExercice(i, exs[i.exId])))])
   );
   return screen("Séance " + s.num, s.title, kids, { noBack: true, large: true, nav: "paxHome", scene: sc });
+};
+/* Une séance ouverte il y a plus de six heures n'est plus en cours : elle a été oubliée. */
+const oubliee = C => !!C.lastDoneAt && Date.now() - new Date(C.lastDoneAt) > 6 * 3600000;
+function aEnvoyerTexte() {
+  const P = S.pax, s = P.sessions.filter(x => !P.lastReportAt || x.date > P.lastReportAt), n = s.length + P.tests.filter(x => !P.lastReportAt || x.date > P.lastReportAt).length;
+  return n > 1 ? n + " choses pas encore envoyées" : s.length ? "Ta séance du " + shortDate(s[0].date) + " n'est pas partie" : "Ton test n'est pas parti";
+}
+/* Les deux questions de santé du test, posées aussi à celui qui s'entraîne sans avoir fait le test. */
+function santeAVoir() { const P = S.pax, t = P.tests[P.tests.length - 1]; if (P.santeOk) return false; return t ? !!t.blocked : !P.testRecu && !P.sessions.length; }
+VIEWS.santeAvant = function (params) {
+  const P = S.pax, t = P.tests[P.tests.length - 1], qs = TEST_BLOCKS[0].tests[0].fields.filter(f => f.block), v = {}, champs = qs.map(f => testField(f, v, {}, () => {}));
+  if ((t && t.blocked) || params.non) return screen("Pas d'entraînement pour l'instant", null, [
+    h("p", { class: "danger-box", text: "Tu as répondu oui à une question sur le cœur, la tension ou un malaise à l'effort. Vois un médecin avant de t'entraîner." }),
+    P.coach && P.coach.phone ? h("button", { class: "btn primary big", text: "Prévenir " + nomCoach(), onclick: () => openWhatsApp(P.coach.phone, "J'ai répondu oui à une question de santé avant ma séance, je vois un médecin avant de m'entraîner.") }) : null,
+    h("button", { class: "link", text: "Mon médecin est d'accord", onclick: () => confirmSheet("Ton médecin est d'accord ?", "Confirme seulement si un médecin t'a dit que tu pouvais t'entraîner. Préviens aussi " + nomCoach() + ".", "Oui, il est d'accord", () => { P.santeOk = new Date().toISOString(); save(); go("forme", { num: params.num, lieu: params.lieu }, true); }) })
+  ], { foot: [h("button", { class: "btn ghost", text: "Revenir", onclick: home })] });
+  return screen("Deux questions d'abord", "Une seule fois, avant ta première séance", champs.concat([h("p", { class: "hint", text: "Réponds honnêtement. Tes réponses restent sur ton téléphone." })]), { foot: [h("button", { class: "btn primary big", text: "Continuer", onclick: () => {
+    const i = qs.findIndex(f => v[f.id] === undefined); if (i >= 0) return manque(champs[i], "Réponds à cette question.");
+    if (qs.some(f => v[f.id] === true)) return go("santeAvant", Object.assign({}, params, { non: true }), true);
+    P.santeOk = new Date().toISOString(); save(); go("forme", { num: params.num, lieu: params.lieu }, true); } })] });
 };
 function ilya(j) { return j === 0 ? "aujourd'hui" : j === 1 ? "hier" : "il y a " + j + " jours"; }
 function ligneExercice(i, ex, extra) {
@@ -204,8 +235,8 @@ VIEWS.forme = function (params) {
   const pr = S.pax.program, s = pr.sessions.find(x => x.num === params.num && x.lieu === params.lieu), f = formeJour, plein = FORME.every(([k]) => f[k]);
   const pts = plein ? f.sommeil + f.energie + (6 - f.courbatures) : null, bas = pts !== null && (pts <= 7 || f.sommeil === 1 || f.energie === 1 || f.courbatures === 5), deload = isDeloadWeek();
   const partir = allege => { startSession(s, plein ? Object.assign({}, f) : null, allege); formeJour = {}; };
-  return screen("Comment tu te sens ?", "Séance " + s.num + ", " + s.title.toLowerCase(), FORME.map(([k, l, mots]) => h("section", { class: "forme" }, [h("h2", { text: l }), h("p", { class: "hint", text: f[k] ? mots[f[k] - 1] : "Appuie sur une case" }),
-    h("div", { class: "cinq", role: "radiogroup", "aria-label": l }, [1, 2, 3, 4, 5].map(v => h("button", { class: f[k] === v ? "on" : "", role: "radio", "aria-checked": f[k] === v ? "true" : "false", "aria-label": mots[v - 1], text: String(v), onclick: () => { f[k] = v; render(); } })))])).concat([
+  return screen("Comment tu te sens ?", "Séance " + s.num + ", " + s.title.toLowerCase(), FORME.map(([k, l, mots]) => h("section", { class: "forme" }, [h("h2", { text: l }), f[k] ? h("p", { class: "choisi", text: mots[f[k] - 1] }) : null,
+    h("div", { class: "cinq", role: "radiogroup", "aria-label": l }, [1, 2, 3, 4, 5].map(v => h("button", { class: f[k] === v ? "on" : "", role: "radio", "aria-checked": f[k] === v ? "true" : "false", "aria-label": mots[v - 1], text: String(v), onclick: () => { f[k] = v; render(); } }))), h("p", { class: "bornes", "aria-hidden": "true" }, [h("span", { text: mots[0] }), h("span", { text: mots[4] })])])).concat([
     bas && !deload ? h("p", { class: "note", text: "Tu n'es pas au mieux. La version allégée enlève une série par exercice : tu gardes le geste, tu récupères mieux." }) : null
   ]), { foot: bas && !deload ? [h("button", { class: "btn ghost", text: "Séance normale", onclick: () => partir(false) }), h("button", { class: "btn primary", text: "Version allégée", onclick: () => partir(true) })]
     : [h("button", { class: "btn primary big", text: plein ? "C'est parti" : "Passer et commencer", onclick: () => partir(false) })] });
@@ -216,6 +247,7 @@ VIEWS.forme = function (params) {
 function isDeloadWeek() {
   const pr = S.pax && S.pax.program;
   if (!pr || !pr.deload || !(pr.cycleStart || pr.issuedAt)) return false;
+  if (pr.parSeances) { const c = monCycle(); return c.faits < c.total && c.faits >= c.total - c.nums; }
   const d = daysSince(pr.cycleStart || pr.issuedAt), w = pr.cycleWeeks || 4;
   return d !== null && d >= (w - 1) * 7 && d < w * 7;
 }
@@ -286,21 +318,22 @@ function seanceExercice(C) {
     const r = h("p", { class: "repos", "aria-live": "off" }), upd = () => { const t = (Date.now() - new Date(C.lastDoneAt)) / 1000; r.textContent = t > 1800 ? "Reprends quand tu veux." : "Repos " + mmss(t) + ". Reprends quand ta respiration est calme."; };
     upd(); timers.push(setInterval(upd, 1000)); kids.push(r);
   }
-  if (it.unit === "s") kids.push(chrono(0, ex.plafond || 0, v => { s.value = v; save(); render(); }), h("p", { class: "hint", text: "Objectif : " + it.target + " secondes. Ajuste si besoin." }));
-  kids.push(stepper(s.value, it.unit === "m" ? 50 : it.unit === "s" ? 5 : 1, 0, v => { s.value = v; save(); }), h("p", { class: "unite", text: u + (ex.side ? " de ce côté" : "") }));
+  const tenu = it.unit === "s", noter = () => { C.phase = "effort"; vibrate(20); save(); render(); };
+  kids.push(stepper(s.value, it.unit === "m" ? 50 : tenu ? 5 : 1, 0, v => { s.value = v; save(); }, tenu ? 3600 : it.unit === "m" ? 50000 : 999), h("p", { class: "unite", text: u + (ex.side ? " de ce côté" : "") }));
   if (dernSerie) kids.push(h("p", { class: "note", text: "Série étalon : continue tant que c'est propre, arrête quand il t'en reste une. Note le vrai chiffre, il sert à régler la suite." }));
   if (it.note) kids.push(h("p", { class: "note", text: it.note }));
   if (der) kids.push(h("p", { class: "hint", text: "La dernière fois (" + shortDate(der.date) + ") : " + der.v.join(", ") + (it.unit === "s" ? " s" : "") + (it.sidesUsed ? " par côté" : "") + "." }));
   if (ex.cues) kids.push(h("p", { class: "cue", text: ex.cues }));
   kids.push(h("div", { class: "row small" }, [
-    it.unit === "reps" ? h("button", { class: "btn ghost", text: "Compter au toucher", onclick: () => compteur(it, s, () => { C.phase = "effort"; save(); render(); }) }) : null,
+    it.unit === "reps" ? h("button", { class: "btn ghost", text: "Compter au toucher", onclick: () => compteur(it, s, noter) }) : tenu ? h("button", { class: "btn ghost", text: "Noter sans chrono", onclick: noter }) : null,
     h("button", { class: "btn ghost", text: "Remplacer", onclick: () => remplacer(C, it, ex) }),
     h("button", { class: "btn ghost", text: S.pax.voix ? "Couper la voix" : "Activer la voix", onclick: () => { S.pax.voix = !S.pax.voix; save(); if (S.pax.voix) dire(parole); render(); } })]));
   if (a > 0) kids.push(recapSeries(C, it));
   return screen(it.name, null, kids, { scene: sc, classe: "en-seance", foot: [
-    h("button", { class: "btn ghost etroit", "aria-label": C.step === 0 ? "Retour à l'échauffement" : "Exercice précédent", text: "Avant", onclick: () => { if (C.step === 0) C.warmup[C.warmup.length - 1] && (C.warmup[C.warmup.length - 1].done = false); C.step -= 1; save(); render(); } }),
-    h("button", { class: "btn primary big", text: "Série faite", onclick: () => { C.phase = "effort"; vibrate(20); save(); render(); } }),
-    h("button", { class: "btn ghost etroit", text: "Après", "aria-label": "Passer à l'exercice suivant", onclick: () => confirmSheet("Passer cet exercice ?", "Il reste " + it.sets.filter(x => !x.done).length + " série" + (it.sets.filter(x => !x.done).length > 1 ? "s" : "") + ". Ton coach verra qu'elles ne sont pas faites.", "Passer", suivant) })] });
+    h("button", { class: "btn ghost etroit", "aria-label": C.step === 0 ? "Retour à l'échauffement" : "Exercice précédent", text: C.step === 0 ? "Retour" : "Exo d'avant", onclick: () => { if (C.step === 0) C.warmup[C.warmup.length - 1] && (C.warmup[C.warmup.length - 1].done = false); C.step -= 1; save(); render(); } }),
+    tenu ? h("button", { class: "btn primary big", text: "Lancer le chrono", onclick: () => tenue({ nom: it.name + (s.side === "G" ? ", à gauche" : s.side === "D" ? ", à droite" : ""), objectif: it.target, plafond: ex.plafond }, v => { s.value = v; noter(); }) })
+      : h("button", { class: "btn primary big", text: "Série faite", onclick: noter }),
+    h("button", { class: "btn ghost etroit", text: "Exo suivant", "aria-label": "Passer à l'exercice suivant", onclick: () => confirmSheet("Passer cet exercice ?", "Il reste " + it.sets.filter(x => !x.done).length + " série" + (it.sets.filter(x => !x.done).length > 1 ? "s" : "") + ". Ton coach verra qu'elles ne sont pas faites.", "Passer", suivant) })] });
 }
 function recapSeries(C, it) {
   return h("ul", { class: "recap" }, it.sets.filter(s => s.done).map(s => h("li", null, [h("span", { text: "Série " + s.n + (s.side === "G" ? " gauche" : s.side === "D" ? " droite" : "") }), h("strong", { text: s.value + (it.unit === "s" ? " s" : it.unit === "m" ? " m" : "") }), h("span", { text: (s.effort !== null ? "effort " + s.effort : "") + (s.clean ? "" : ", pas propre") }),
@@ -314,8 +347,26 @@ function compteur(it, s, fin) {
     h("button", { class: "btn ghost", text: "Annuler", onpointerdown: e => e.stopPropagation(), onclick: clore }), h("button", { class: "btn craie", text: "Terminé", onpointerdown: e => e.stopPropagation(), onclick: () => { if (n) s.value = n; save(); clore(); fin(); } })]),
     /pompe/i.test(it.name) ? h("p", { class: "petit", text: "Pour les pompes : téléphone au sol sous ton visage, ton nez compte." }) : null]);
   let dern = 0;
-  w.addEventListener("pointerdown", e => { e.preventDefault(); if (e.timeStamp - dern < 250) return; dern = e.timeStamp; n++; out.textContent = String(n); out.classList.toggle("atteint", n >= it.target); vibrate(n === it.target ? 200 : 25); if (S.pax.voix) dire(String(n)); });
+  w.addEventListener("pointerdown", e => { e.preventDefault(); if (e.timeStamp - dern < 250) return; dern = e.timeStamp; n++; out.textContent = String(n); out.classList.toggle("trois", n > 99); out.classList.toggle("atteint", n >= it.target); vibrate(n === it.target ? 200 : 25); if (S.pax.voix) dire(String(n)); });
   document.body.append(w);
+}
+/* Position tenue : trois temps pour se placer, puis le chrono monte en plein écran. On touche n'importe où quand on lâche. */
+function tenue(o, fin) {
+  let debut = Date.now() + 3000, bip = 4, atteint = false; const out = h("output", { class: "cpt-n", text: "3" }), info = h("p", { text: "Mets-toi en place." }), aide = h("p", { class: "petit", text: "Le chrono part tout seul. Touche l'écran pour partir tout de suite." });
+  const clore = () => { clearInterval(t); w.remove(); }, sec = () => Math.floor((Date.now() - debut) / 1000);
+  const arret = () => { let v = Math.max(0, Math.round((Date.now() - debut) / 1000)); if (o.plafond) v = Math.min(v, o.plafond); clore(); vibrate(120); if (S.pax.voix) dire(v + " secondes"); fin(v); };
+  const tour = () => {
+    if (!w.isConnected) return clearInterval(t);
+    const s = sec();
+    if (s < 0) { if (-s < bip) { bip = -s; out.textContent = String(bip); vibrate(30); if (S.pax.voix) dire(String(bip)); } return; }
+    if (bip) { bip = 0; info.textContent = o.nom + (o.objectif ? ". Objectif " + o.objectif + " s" : ""); aide.textContent = "Touche n'importe où quand tu lâches."; vibrate(200); if (S.pax.voix) dire("C'est parti"); }
+    out.textContent = String(s); out.classList.toggle("trois", s > 99);
+    if (o.objectif && s >= o.objectif && !atteint) { atteint = true; out.classList.add("atteint"); vibrate(300); if (S.pax.voix) dire("Objectif atteint"); }
+    if (o.plafond && s >= o.plafond) arret();
+  };
+  const w = h("div", { class: "compteur", role: "dialog", "aria-modal": "true", "aria-label": "Chrono" }, [info, out, aide, h("div", { class: "row" }, [h("button", { class: "btn ghost", text: "Annuler", onpointerdown: e => e.stopPropagation(), onclick: clore })])]);
+  w.addEventListener("pointerdown", e => { e.preventDefault(); if (sec() < 0) { debut = Date.now(); tour(); } else if (Date.now() - debut > 900) arret(); });
+  const t = setInterval(tour, 100); keepAwake(true); document.body.append(w);
 }
 /* Pas le matériel, ou la version est trop dure aujourd'hui : même famille, autre variante. */
 function remplacer(C, it, ex) {
@@ -332,13 +383,22 @@ function remplacer(C, it, ex) {
 }
 function exs2(id) { return S.pax.program.exercises.some(e => e.id === id); }
 function seanceFin(C) {
+  const faites = C.items.reduce((a, i) => a + i.sets.filter(s => s.done).length, 0), reste = C.items.map((i, k) => ({ i, k, n: i.sets.filter(s => !s.done).length })).filter(x => x.n);
+  const allerA = k => { C.step = k; C.phase = "faire"; save(); render(); window.scrollTo(0, 0); };
+  if (!faites) return screen("Rien de noté", "Aucune série n'est cochée dans cette séance.", [
+    h("p", { text: "Si tu as fait les exercices, reviens les noter. Sinon, efface la séance : la même te sera proposée la prochaine fois." })
+  ], { noBack: true, large: true, foot: [h("button", { class: "btn ghost", text: "Effacer", onclick: () => { S.pax.current = null; keepAwake(false); save(); home(); } }), h("button", { class: "btn primary", text: "Revenir à la séance", onclick: () => allerA(0) })] });
+  const note = h("div", { class: "effort-q" }, [chips(0, 10, C.feeling, v => { C.feeling = v; save(); }, "Ressenti")]);
   return screen("Dernière chose", "Séance " + C.num + ", " + C.title.toLowerCase(), [
-    h("section", null, [h("h2", { text: "Dans l'ensemble, c'était dur comment ?" }), chips(0, 10, C.feeling, v => { C.feeling = v; save(); }, "Ressenti"), h("p", { class: "hint", text: "0 : très facile. 10 : impossible." })]),
+    reste.length ? h("section", { class: "nouveau" }, [h("h2", { text: "Il manque des séries" }), h("p", { text: "Tu les as faites ? Touche l'exercice pour les noter. Sinon, enregistre comme ça." }),
+      h("div", { class: "puces" }, reste.map(x => h("button", { text: x.i.name + " : " + x.n, onclick: () => allerA(x.k) })))]) : null,
+    h("section", null, [h("h2", { text: "Dans l'ensemble, c'était dur comment ?" }), note, h("p", { class: "hint", text: "0 : très facile. 10 : impossible." })]),
     field("Un mot pour ton coach", area(C.comment, v => { C.comment = v.slice(0, 1000); save(); }, 4), "Un doute sur un geste, une gêne, un manque de temps : écris-le, il adapte.")
   ], { noBack: true, large: true, foot: [
     h("button", { class: "btn ghost", text: "Revenir", onclick: () => { C.step -= 1; save(); render(); } }),
     h("button", { class: "btn primary", text: "Enregistrer la séance", onclick: () => {
-      const rec = { id: C.id, date: new Date().toISOString(), num: C.num, lieu: C.lieu, title: C.title, feeling: C.feeling, comment: C.comment, forme: C.forme || null, allege: !!C.allege,
+      if (C.feeling === null) return manque(note, "Choisis un chiffre entre 0 et 10.");
+      const rec = { id: C.id, date: oubliee(C) ? C.lastDoneAt : new Date().toISOString(), num: C.num, lieu: C.lieu, title: C.title, feeling: C.feeling, comment: C.comment, forme: C.forme || null, allege: !!C.allege,
         items: C.items.map(i => ({ exId: i.exId, name: i.name, unit: i.unit, sidesUsed: i.sidesUsed, target: i.target, plannedSets: i.plannedSets, etalon: !!i.etalon, sets: i.sets.map(s => ({ side: s.side, value: s.value, effort: s.effort, clean: s.clean, done: s.done })) })) };
       S.pax.sessions.push(rec);
       const nums = Array.from(new Set(S.pax.program.sessions.map(s => s.num))).sort((a, b) => a - b);
@@ -378,15 +438,17 @@ function painSheet(context, onSaved) {
   const zoneSel = h("select", { onchange: e => choisir(e.target.value) }, [h("option", { value: "", text: "Choisis la zone" })].concat(PAIN_ZONES.map(z => h("option", { value: z, text: z }))));
   const alertBox = h("p", { class: "danger-box hidden", text: "Douleur dans la poitrine : arrête la séance tout de suite. Si elle ne passe pas, ou si tu es essoufflé, en sueur ou que la douleur part dans le bras ou la mâchoire, appelle le 15." });
   const choisir = z => { d.zone = z; zoneSel.value = z; alertBox.classList.toggle("hidden", z !== "Poitrine"); };
+  const force = h("div", { class: "effort-q" }, [h("p", { class: "lab", text: "Intensité de 0 à 10" }), chips(0, 10, null, v => { d.intensity = v; }, "Intensité")]);
   const cv = h("canvas", { class: "figure" }), corps = h("div", { class: "scene douleur" }, [cv, h("div", { class: "scene-bas" }, h("div", { class: "outils-scene" }, [h("button", { class: "outil", text: "Voir de dos", onclick: e => { const dos = e.target.textContent === "Voir de dos"; e.target.textContent = dos ? "Voir de face" : "Voir de dos"; vue.regle({ dyaw: dos ? 180 : 0 }); } })]))]);
   const wrap = h("div", { class: "sheet-wrap" }, [h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": "Signaler une douleur" }, [
     h("h2", { text: "Où as-tu mal ?" }), h("p", { class: "hint", text: "Touche l'endroit sur le corps, ou choisis dans la liste." }), corps, field("Zone", zoneSel), alertBox,
-    h("p", { class: "lab", text: "Intensité de 0 à 10" }), chips(0, 10, null, v => { d.intensity = v; }, "Intensité"),
+    force,
     field("Ce que tu ressens", area("", v => { d.comment = v.slice(0, 600); }, 2)),
     h("p", { class: "hint", text: "Si ça fait mal, arrête l'exercice. Ton coach verra cette douleur dans ton rapport." }),
     h("div", { class: "row" }, [h("button", { class: "btn ghost", text: "Annuler", onclick: () => wrap.remove() }),
       h("button", { class: "btn primary", text: "Enregistrer", onclick: () => {
-        if (!d.zone) return toast("Choisis la zone.");
+        if (!d.zone) return manque(zoneSel, "Touche l'endroit qui fait mal, ou choisis-le dans la liste.");
+        if (d.intensity === null) return manque(force, "À combien tu as mal, de 0 à 10 ?");
         const p = { id: uid(), date: new Date().toISOString(), zone: d.zone, intensity: d.intensity, context: context, comment: d.comment };
         S.pax.pains.push(p); save(); wrap.remove(); toast("Douleur enregistrée."); if (onSaved) onSaved(p); } })])
   ])]);
@@ -459,7 +521,7 @@ VIEWS.plus = function () {
     h("nav", { class: "menu" }, [
       navRow("Envoyer mon rapport", P.lastReportAt ? "Dernier envoi le " + frDate(P.lastReportAt) : "Séances, tests, mesures et douleurs", () => go("report")),
       P.coach && P.coach.phone ? navRow("Écrire à " + coach, "Ouvre WhatsApp", () => openWhatsApp(P.coach.phone, "")) : null,
-      navRow("Ouvrir un lien de mon coach", P.boite ? "Ton programme arrive déjà tout seul" : "Si le lien ne s'est pas ouvert tout seul", () => go("paste", { title: "Ouvrir un lien" })),
+      navRow("J'ai reçu un lien", P.boite ? "Ton programme arrive déjà tout seul" : "Si le lien de ton coach ne s'est pas ouvert ici", () => go("paste", { title: "Ouvrir un lien" })),
       P.boite ? navRow("Vérifier si mon programme a changé", P.directLe ? "Dernière mise à jour reçue le " + frDate(P.directLe) : "Relève la boîte maintenant", () => releverBoite(true).then(ok => { if (!ok) toast("Rien de nouveau pour l'instant."); })) : null,
       P.coach && P.coach.phone && !P.announcedAt ? navRow("Prévenir mon coach que je suis prêt", "Un message WhatsApp en un appui", () => go("announce")) : null,
       navRow("Signaler une douleur", "Hors séance", () => painSheet("Hors séance")),
@@ -507,7 +569,7 @@ VIEWS.test = function () {
       list(["Un mètre ruban", "Une chaise solide, une marche d'escalier, un mur libre", "Pour le bloc barre : une barre de traction (parc, salle, barre de porte). Sans barre, tu passes ce bloc."])
     ], { foot: [h("button", { class: "btn primary big", text: "Commencer le test", onclick: () => { P.testDraft = { id: uid(), startedAt: new Date().toISOString(), idx: 0, values: {}, skipped: [] }; save(); render(); } })] });
   }
-  const D = P.testDraft, all = flatTests();
+  const D = P.testDraft, all = flatTests(), champs = {}; keepAwake(true);
   if (D.blocked) return testBlocked();
   if (D.idx >= all.length) return testEnd();
   const cur = all[D.idx], t = cur.test, vals = D.values[t.id] = D.values[t.id] || {};
@@ -515,7 +577,8 @@ VIEWS.test = function () {
   if (t.plafond) kids.push(h("p", { class: "note", text: "Plafond : " + t.plafond + (t.fields[0].type === "chrono" ? " secondes" : " répétitions") }));
   kids.push(h("ol", { class: "steps" }, t.steps.map(s => h("li", { text: s }))));
   if (t.id !== "sante" && t.id !== "mesures" && t.id !== "fin") kids.push(h("button", { class: "btn signal", text: "Stop, j'ai mal", onclick: () => painSheet("Test de départ, " + t.name) }));
-  t.fields.forEach(f => kids.push(testField(f, vals)));
+  const blocs = t.fields.map(f => testField(f, vals, champs, t)); kids.push(...blocs);
+  const avance = () => { D.idx += 1; save(); render(); };
   if (t.effort) {
     const warn = h("p", { class: "warn hidden", text: "Ce n'était pas ton maximum. Reprends quand ta respiration est calme et recommence." });
     kids.push(h("p", { class: "lab", text: "Effort à l'arrêt, de 0 à 10" }),
@@ -533,14 +596,28 @@ VIEWS.test = function () {
   return screen(t.name, cur.block.name + ", test " + (D.idx + 1) + " sur " + all.length, kids, { scene: an ? scene("test-" + t.id, an, { classe: "basse" }) : null, foot: [
     h("button", { class: "btn ghost", text: "Précédent", onclick: () => { if (D.idx > 0) { D.idx -= 1; while (D.idx > 0 && D.skipped.includes(all[D.idx].block.id)) D.idx -= 1; save(); render(); } else back(); } }),
     h("button", { class: "btn primary", text: "Suivant", onclick: () => {
+      const oubli = t.fields.findIndex(f => f.block && vals[f.id] === undefined); if (oubli >= 0) return manque(blocs[oubli], "Réponds à cette question avant de continuer.");
       if (t.id === "sante" && (vals.coeur === true || vals.malaise === true)) { D.blocked = true; save(); render(); return; }
-      D.idx += 1; save(); render();
+      for (const f of t.fields) { const e = champs[f.id] && verifNombre(f, champs[f.id], vals); if (e) return manque(champs[f.id], e); }
+      if (resultatVide(t, vals)) return confirmSheet("Tu n'as rien noté", t.id === "mesures" ? "Ton coach s'en sert pour régler ton programme. Tu pourras les ajouter plus tard, dans Progrès." : "Si tu as fait ce test, note ton résultat. Si tu ne peux pas le faire, passe-le : ton coach le verra.", "Passer ce test", avance);
+      avance();
     } })
   ] });
 };
-function testField(f, vals) {
-  const set = v => { vals[f.id] = v; save(); };
-  if (f.type === "num") return field(f.label + (f.unit ? " (" + f.unit + ")" : ""), input("number", vals[f.id], v => { const n = num(String(v).replace(",", ".")); set(n); }));
+/* Valeurs plausibles : au-delà, c'est une faute de frappe. */
+const BORNES = { taille: [100, 230, "ta taille en cm, par exemple 175"], poids: [25, 300, "ton poids en kg, par exemple 72,5"], tour: [40, 220, "ton tour de taille en cm, par exemple 84"], pouls: [30, 230, "ton pouls en battements par minute, par exemple 65"], pouls1: [30, 230, "ton pouls en battements par minute"], pouls2: [30, 230, "ton pouls en battements par minute"], sommeil: [0, 24, "un nombre d'heures"], seances: [1, 14, "un nombre de séances, par exemple 3"] };
+function lireNombre(id, texte) { const n = num(String(texte).trim().replace(",", ".")); return String(texte).trim() === "" ? null : id === "taille" && n >= 1 && n <= 2.3 ? Math.round(n * 100) : n; }
+function verifNombre(f, champ, vals) {
+  const brut = champ.value.trim(); if (!brut) return "";
+  const n = lireNombre(f.id, brut), b = BORNES[f.id] || [0, f.max || (f.unit === "cm" ? 400 : 7200)];
+  if (n === null) return "Écris " + (b[2] || "un nombre") + ", sans lettres.";
+  if (n < b[0] || n > b[1]) return b[2] ? "Vérifie : écris " + b[2] + "." : f.max && n > f.max && f.max > 10 ? "Le plafond est à " + f.max + " : note " + f.max + "." : "Entre " + b[0] + " et " + b[1] + ".";
+  if (vals) vals[f.id] = n; return "";
+}
+function resultatVide(t, vals) { const l = t.fields.filter(f => !["check", "minute"].includes(f.type) && !f.block); return t.id !== "sante" && l.length > 0 && l.every(f => vals[f.id] === undefined || vals[f.id] === null || vals[f.id] === ""); }
+function testField(f, vals, champs, t) {
+  const set = v => { vals[f.id] = v; save(); }; champs = champs || {};
+  if (f.type === "num") return field(f.label + (f.unit ? " (" + f.unit + ")" : ""), champs[f.id] = input("number", vals[f.id], v => set(lireNombre(f.id, v))));
   if (f.type === "text") return field(f.label, input("text", vals[f.id], v => set(v.slice(0, 300))));
   if (f.type === "check") return h("label", { class: "check big" }, [h("input", { type: "checkbox", checked: !!vals[f.id], onchange: e => set(e.target.checked) }), h("span", { text: f.label })]);
   if (f.type === "yesno") {
@@ -552,8 +629,11 @@ function testField(f, vals) {
       h("input", { type: "radio", name: f.id, checked: vals[f.id] === o, onchange: () => set(o) }), h("span", { text: o })]))));
   }
   if (f.type === "chrono") {
-    const manual = input("number", vals[f.id], v => set(num(String(v).replace(",", "."))));
-    return h("div", { class: "q" }, [h("p", { class: "lab", text: f.label }), chrono(0, f.max, v => { set(v); manual.value = v; }), field("Temps en secondes", manual)]);
+    const manual = champs[f.id] = input("number", vals[f.id], v => set(lireNombre(f.id, v))), D = S.pax.testDraft;
+    if (f.max) return h("div", { class: "q" }, [h("p", { class: "lab", text: f.label }), h("div", { class: "tenu" }, [h("button", { class: "btn ghost", text: "Lancer le chrono", onclick: () => tenue({ nom: t.name + (/gauche|droite/i.test(f.label) ? ", " + bas1(f.label) : ""), plafond: f.max }, v => { set(v); manual.value = v; }) }), manual, h("span", { text: "s" })])]);
+    // La course dure longtemps : le départ est gardé, même si le téléphone ferme l'app.
+    const duree = h("span", { class: "hint" }), dit = () => { duree.textContent = vals[f.id] ? "Soit " + mmss(vals[f.id]) : "Tu peux aussi écrire le temps en secondes."; }; dit(); manual.addEventListener("input", dit);
+    return h("div", { class: "q" }, [h("p", { class: "lab", text: f.label }), chrono(vals[f.id] || 0, 0, v => { set(v); manual.value = v; dit(); }, { lire: () => D.depart || null, ecrire: v => { D.depart = v; save(); } }), field("Temps en secondes", manual), duree]);
   }
   if (f.type === "minute") {
     const out = h("output", { class: "chrono-val", text: "1:00" });
@@ -568,18 +648,19 @@ function testField(f, vals) {
   return h("span");
 }
 function testBlocked() {
-  const D = S.pax.testDraft;
+  const D = S.pax.testDraft, clore = () => { S.pax.tests.push({ id: D.id, date: new Date().toISOString(), blocked: true, skipped: [], values: D.values }); S.pax.testDraft = null; S.pax.testRequest = null; S.pax.santeOk = null; save(); };
   return screen("Ne fais pas le test", null, [
     h("p", { class: "danger-box", text: "Tu as répondu oui à une question sur le cœur, la tension ou un malaise à l'effort. Contacte ton coach avant tout effort. Un avis médical est nécessaire." }),
-    S.pax.coach && S.pax.coach.phone ? h("button", { class: "btn primary big", text: "Prévenir mon coach", onclick: () => openWhatsApp(S.pax.coach.phone, "J'ai répondu oui à une question de santé du test de départ, je ne l'ai pas fait.") }) : null
-  ], { foot: [h("button", { class: "btn ghost", text: "J'ai compris", onclick: () => {
-    S.pax.tests.push({ id: D.id, date: new Date().toISOString(), blocked: true, skipped: [], values: D.values }); S.pax.testDraft = null; S.pax.testRequest = null; save(); home();
-  } })] });
+    h("button", { class: "link", text: "Je me suis trompé de réponse", onclick: () => { D.blocked = false; D.idx = 0; save(); render(); } })
+  ], { noBack: true, foot: [h("button", { class: "btn ghost", text: "J'ai compris", onclick: () => { clore(); home(); } }),
+    S.pax.coach && S.pax.coach.phone ? h("button", { class: "btn primary", text: "Prévenir " + nomCoach(), onclick: () => { clore(); sendReport("J'ai répondu oui à une question de santé du test de départ, je ne l'ai pas fait."); home(); } }) : null] });
 }
 function testEnd() {
-  const D = S.pax.testDraft;
+  const D = S.pax.testDraft, vides = flatTests().map((x, k) => ({ x, k })).filter(({ x }) => !D.skipped.includes(x.block.id) && x.test.id !== "echauffement" && resultatVide(x.test, D.values[x.test.id] || {}));
   return screen("Test terminé", null, [
-    h("p", { text: "Appuie sur Enregistrer, puis envoie tes résultats à ton coach." }),
+    vides.length ? h("section", { class: "nouveau" }, [h("h2", { text: vides.length + " résultat" + (vides.length > 1 ? "s" : "") + " à remplir" }), h("p", { text: "Touche un test pour y retourner, ou enregistre comme ça si tu ne peux pas le faire." }),
+      h("div", { class: "puces" }, vides.map(({ x, k }) => h("button", { text: x.test.name, onclick: () => { D.idx = k; save(); render(); } })))]) : h("p", { class: "lead", text: "Tout est rempli." }),
+    h("p", { text: "Enregistre, puis envoie tes résultats à " + nomCoach() + "." }),
     h("p", { class: "hint", text: "N'oublie pas la photo du squat bras en l'air : envoie-la directement à ton coach sur WhatsApp." })
   ], { foot: [
     h("button", { class: "btn ghost", text: "Revoir le dernier test", onclick: () => { D.idx -= 1; save(); render(); } }),
@@ -612,17 +693,20 @@ VIEWS.sessionDetail = function (p) {
 
 VIEWS.measures = function () {
   const P = S.pax, d = { poids: null, tour: null, pouls: null };
-  const rows = P.measures.slice().reverse().map(m => h("li", { text: frDate(m.date) + " : " + [m.poids ? m.poids + " kg" : "", m.tour ? "taille " + m.tour + " cm" : "", m.pouls ? "pouls " + m.pouls : ""].filter(Boolean).join(", ") }));
+  const ch = {}; ["poids", "tour", "pouls"].forEach(k => { ch[k] = input("number", "", v => { d[k] = lireNombre(k, v); }); });
+  const rows = P.measures.slice().reverse().map(m => h("li", { class: "mesure" }, [h("span", { text: frDate(m.date) + " : " + [m.poids ? String(m.poids).replace(".", ",") + " kg" : "", m.tour ? "taille " + String(m.tour).replace(".", ",") + " cm" : "", m.pouls ? "pouls " + m.pouls : ""].filter(Boolean).join(", ") }),
+    h("button", { class: "link", text: "Effacer", "aria-label": "Effacer la mesure du " + frDate(m.date), onclick: () => { P.measures = P.measures.filter(x => x.id !== m.id); save(); render(); toast("Mesure effacée.", ["Annuler", () => { P.measures.push(m); P.measures.sort((a, b) => (a.date < b.date ? -1 : 1)); save(); render(); }]); } })]));
   return screen("Mesures", "Le matin, avant de manger, pour comparer", [
-    field("Poids (kg)", input("number", "", v => { d.poids = num(String(v).replace(",", ".")); })),
-    field("Tour de taille (cm)", input("number", "", v => { d.tour = num(String(v).replace(",", ".")); }), "Au niveau du nombril, ventre relâché."),
-    field("Pouls au repos", input("number", "", v => { d.pouls = num(v); }), "Compte 15 secondes et multiplie par 4."),
+    field("Poids (kg)", ch.poids),
+    field("Tour de taille (cm)", ch.tour, "Au niveau du nombril, ventre relâché."),
+    field("Pouls au repos", ch.pouls, "Compte 15 secondes et multiplie par 4."),
     h("button", { class: "btn primary", text: "Ajouter", onclick: () => {
-      if (d.poids === null && d.tour === null && d.pouls === null) return toast("Remplis au moins une mesure.");
+      for (const k in ch) { const e = verifNombre({ id: k }, ch[k]); if (e) return manque(ch[k], e); }
+      if (d.poids === null && d.tour === null && d.pouls === null) return manque(ch.poids, "Remplis au moins une mesure.");
       P.measures.push({ id: uid(), date: new Date().toISOString(), poids: d.poids, tour: d.tour, pouls: d.pouls }); save(); render();
     } }),
     rows.length ? h("h2", { text: "Historique" }) : null,
-    rows.length ? h("ul", { class: "list" }, rows) : null
+    rows.length ? h("ul", { class: "mesures" }, rows) : null
   ]);
 };
 
@@ -634,8 +718,11 @@ function buildReport(since) {
     sessions: recent(P.sessions), tests: P.tests, measures: recent(P.measures), pains: recent(P.pains),
     programmeDu: pr ? pr.issuedAt : "", direct: !!P.boite };
 }
-function sendReport(message, all) {
-  const P = S.pax, since = all ? null : P.lastReportAt, r = buildReport(since); P.lastReportAt = r.generatedAt; save();
+/* Chaque envoi reprend les 60 derniers jours : un message perdu est rattrapé par le suivant, sans doublon chez le coach. */
+async function sendReport(message, all) {
+  const P = S.pax, large = new Date(Date.now() - 60 * 86400000).toISOString(); let r = buildReport(all || !P.lastReportAt ? null : P.lastReportAt < large ? P.lastReportAt : large);
+  try { if (!all && P.lastReportAt && (await makeDataLink(r)).length > 7000) r = buildReport(P.lastReportAt); } catch (e) { /* le fichier prendra le relais */ }
+  attendre("rapport", { genere: r.generatedAt });
   sendLink(r, (message || ("Rapport de " + (P.profile.firstName || "ton pax") + ".")) + "\nAppuie sur le lien pour l'ajouter dans Nafuu Health :",
     P.coach && P.coach.phone, "rapport-" + (P.profile.firstName || "pax").toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + r.generatedAt.slice(0, 10) + ".json");
 }
@@ -647,16 +734,23 @@ VIEWS.sent = function (params) {
     params.rec ? h("button", { class: "btn ghost", text: "Partager en image", onclick: () => imageSeance(params.rec) }) : null
   ], { noBack: true, large: true, scene: params.rec ? scene("fin-" + params.rec.id, ANIMS.repos, { classe: "basse", vue: { charge: echelleCharge(chargeSeances([params.rec], paxEx())), rotation: 24 } }) : null, foot: [
     h("button", { class: "btn ghost", text: "Plus tard", onclick: home }),
-    h("button", { class: "btn primary", text: "Envoyer à mon coach", onclick: () => { sendReport(params.message); home(); } })
+    h("button", { class: "btn primary", text: "Envoyer à " + nomCoach(), onclick: () => { sendReport(params.message); home(); } })
   ] });
 };
 VIEWS.report = function () {
-  const P = S.pax;
+  const P = S.pax, n = aEnvoyer(), rien = !P.sessions.length && !P.tests.length && !P.measures.length && !P.pains.length;
+  if (rien) return screen("Envoyer mon rapport", null, [h("p", { text: "Il n'y a encore rien à envoyer. Fais ton test ou une séance, puis reviens ici." })]);
   return screen("Envoyer mon rapport", null, [
-    h("p", { text: "Il contient ce qui est nouveau depuis ton dernier envoi : séances, tests, mesures et douleurs. WhatsApp s'ouvre sur la conversation avec ton coach." }),
-    P.lastReportAt ? h("p", { class: "hint", text: "Dernier envoi : " + frDate(P.lastReportAt) }) : null,
+    h("p", { class: "lead", text: n ? aEnvoyerTexte() + "." : "Tout est déjà parti." }),
+    h("p", { text: "Le rapport contient tes séances, tests, mesures et douleurs. WhatsApp s'ouvre sur ta conversation avec " + nomCoach() + ", le message est prêt : appuie sur Envoyer." }),
+    P.lastReportAt ? h("p", { class: "hint", text: "Dernier envoi : " + frDate(P.lastReportAt) + (P.recuCoach ? ". " + nomCoach() + " a bien reçu tes séances jusqu'au " + shortDate(P.recuCoach) + "." : ".") }) : null,
     P.lastReportAt ? h("button", { class: "link", text: "Ton coach n'a pas reçu un envoi ? Tout renvoyer", onclick: () => sendReport(null, true) }) : null
   ], { foot: [h("button", { class: "btn primary big", text: "Envoyer le rapport", onclick: () => {
     sendReport();
   } })] });
 };
+
+/* ---------- Retour de WhatsApp : c'est bien parti ? ---------- */
+
+ENVOIS.rapport = { question: () => "As-tu appuyé sur Envoyer dans WhatsApp ? Si non, " + nomCoach() + " n'a rien reçu.", oui: e => { S.pax.lastReportAt = e.genere; save(); toast("Noté. " + ((S.pax.coach && S.pax.coach.name) || "Ton coach") + " a ce qu'il lui faut."); }, non: () => sendReport() };
+ENVOIS.annonce = { question: () => "As-tu appuyé sur Envoyer dans WhatsApp ?", oui: () => { S.pax.announcedAt = new Date().toISOString(); save(); home(); }, non: () => { attendre("annonce"); openWhatsApp(S.pax.coach.phone, announceText()); } };

@@ -149,6 +149,11 @@ function itemHistory(p, s, exId) {
 }
 function startTarget(e, fallback) { return e.unit === "s" ? 20 : e.unit === "m" ? fallback + 100 : 6; }
 
+function phraseCycle(P) {
+  const n = Math.max(1, new Set(P.sessions.map(s => s.num)).size);
+  return P.parSeances ? "Nouveau cycle de " + n * P.cycleWeeks + " séances, sans date de fin." + (P.deload ? " Les " + n + " dernières sont allégées automatiquement : une série de moins par exercice." : "")
+    : "Nouveau cycle de " + P.cycleWeeks + " semaines." + (P.deload ? " La dernière semaine est allégée automatiquement : une série de moins par exercice." : "");
+}
 function buildNextCycle(p) {
   const lib = exMapAll(), prog = JSON.parse(JSON.stringify(p.program)), st = paxStatus(p);
   const why = [], changes = [];
@@ -206,7 +211,7 @@ function buildNextCycle(p) {
 
   prog.deload = true;
   prog.cycleWeeks = prog.cycleWeeks || 4;
-  why.push("Nouveau cycle de " + prog.cycleWeeks + " semaines. La dernière semaine est allégée automatiquement : une série de moins par exercice.");
+  why.push(phraseCycle(prog));
   why.push("Les deux premiers exercices de chaque séance gardent leur variante tant qu'il progresse ; les suivants changent de variante pour la variété.");
   if (hurtZones.size) why.push("Gêne récente : " + Array.from(hurtZones).join(", ") + ". Les mouvements concernés sont adaptés. Parle-lui-en avant d'envoyer.");
   if (lowAdh) why.push("Régularité faible (" + st.last14 + " séances en 14 jours) : pas de montée de niveau ce cycle.");

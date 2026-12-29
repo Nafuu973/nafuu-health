@@ -31,6 +31,15 @@ GitHub Actions l'exécute à chaque modification et **bloque la publication** s'
 
 Après chaque modification de `docs/`, augmenter `VERSION` dans `docs/sw.js`, sinon les téléphones gardent l'ancienne version.
 
+## Ce que l'app ne laisse pas arriver
+
+- Rien n'est noté « envoyé » tant que la personne n'a pas confirmé, au retour de WhatsApp. Chaque rapport reprend les 60 derniers jours : un message perdu est rattrapé par le suivant.
+- Le bouton retour du téléphone ferme la feuille ouverte, puis remonte d'un écran.
+- Deux fenêtres ouvertes (navigateur et icône) réunissent leurs données au lieu de s'écraser.
+- Un vieux lien ne remplace pas un programme plus récent sans demander.
+- Les deux questions de santé sont obligatoires avant le test, ou avant la première séance sans test.
+- Un écran qui plante propose toujours une sortie et la récupération des données.
+
 ## Le coffre et l'envoi direct
 
 À faire une fois par appareil, l'app guide pas à pas (Réglages, Coffre GitHub) :

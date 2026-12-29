@@ -4,7 +4,8 @@
 (() => {
   // Le coach et le pax ont chacun leur page ; le rôle enregistré décide, le lien reçu suit.
   if (PAGE === "pax" && S.role === "coach") { location.replace("coach.html" + location.search + location.hash); return; }
-  if (PAGE === "coach" && S.role === "pax") { location.replace("./" + location.search + location.hash); return; }
+  if (PAGE === "coach" && S.role === "pax" && S.pax && S.pax.consent) { location.replace("./" + location.search + location.hash); return; }
+  if (PAGE === "coach" && espaceVide() && /^#i=/.test(location.hash)) { S = { v: 1, role: null }; save(); location.replace("./" + location.hash); return; }
 
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "127.0.0.1" || location.hostname === "localhost")) {
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
@@ -22,7 +23,8 @@
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (typeof preparerCoach === "function") preparerCoach();
-  readInvite();
+  if (!readInvite() && S.role === "pax" && S.pax && S.pax.current && S.pax.current.step >= S.pax.current.items.length && !S.pax.current.items.length) S.pax.current = null;
+  preparerIcone();
   home();
 
   async function lienRecu() {
@@ -34,12 +36,13 @@
     await importFromText(h0);
   }
   VIEWS.iosLink = params => screen("Ouvre-le dans l'app", null, [
-    h("p", { text: "Sur iPhone et iPad, ce lien s'est ouvert dans Safari, pas dans Nafuu Health. Copie-le, ouvre l'app depuis son icône, puis colle-le" + (PAGE === "coach" ? " dans Importer un rapport." : " dans Plus, « Ouvrir un lien de mon coach ».") }),
+    h("p", { text: "Ce lien s'est ouvert dans Safari, pas dans Nafuu Health." }),
+    h("ol", { class: "etapes" }, [h("li", null, h("strong", { text: "Copie le lien avec le bouton en bas" })), h("li", null, h("strong", { text: "Ouvre Nafuu Health depuis son icône" })), h("li", null, h("strong", { text: PAGE === "coach" ? "Appuie sur « Coller un rapport »" : "Dans Plus, appuie sur « J'ai reçu un lien »" }))]),
     h("button", { class: "btn primary big", text: "Copier le lien", onclick: () => navigator.clipboard.writeText(params.link).then(() => toast("Lien copié. Ouvre Nafuu Health et colle-le."), () => toast("Copie impossible : reste appuyé sur le lien dans WhatsApp pour le copier.")) }),
-    h("button", { class: "link", text: "Continuer quand même ici", onclick: () => importFromText(params.link) })
+    h("button", { class: "link", text: "Je n'ai pas installé l'app : ouvrir ici", onclick: () => importFromText(params.link) })
   ], { noBack: true });
   lienRecu();
-  window.addEventListener("hashchange", () => { if (/^#i=/.test(location.hash)) { readInvite(); home(); } else lienRecu(); });
+  window.addEventListener("hashchange", () => { if (/^#i=/.test(location.hash)) { if (S.pax && location.hash.slice(3) === S.pax.invitation) return; readInvite(); preparerIcone(); home(); } else lienRecu(); });
   // Fichier partagé depuis WhatsApp (Android)
   if (/[?&]partage=1/.test(location.search) && window.caches) {
     history.replaceState(null, "", location.pathname);

@@ -87,7 +87,8 @@ const GH = (() => {
     return conf().le ? "Coffre à jour, " + new Date(conf().le).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Coffre prêt";
   }
 
-  async function connecter(t, phrase) {
+  /* mode : « premier » crée le coffre, « autre » ouvre celui qui existe. Se tromper de cas ne casse rien. */
+  async function connecter(t, phrase, mode) {
     t = t.trim();
     if (/^gh[po]_/.test(t)) throw new Error("Ce jeton est trop large : il ouvre tout ton compte. Crée un jeton « fine-grained » limité aux deux dépôts.");
     if (!/^github_pat_[A-Za-z0-9_]{20,}$/.test(t)) throw new Error("Ce n'est pas un jeton GitHub. Il commence par github_pat_.");
@@ -98,10 +99,12 @@ const GH = (() => {
     if (!b) throw new Error("Dépôt " + REL + " introuvable. Crée-le en public, puis coche-le dans les dépôts du jeton.");
     if (b.private) throw new Error("Le dépôt " + REL + " doit être public, sinon tes pax ne peuvent pas relever leur boîte.");
     jeton = t; const d = await lire(COFFRE, FICHIER);
+    if (mode === "premier" && d) { jeton = null; throw new Error("Tu as déjà un coffre. Choisis « J'ai déjà un coffre », avec la phrase de la première fois."); }
+    if (mode === "autre" && !d) { jeton = null; throw new Error("Ce coffre est encore vide. Choisis « Premier appareil »."); }
     sel = d ? d.json.sel : bytesToB64url(crypto.getRandomValues(new Uint8Array(16)));
     const k = await deriver(phrase, sel); let dist = null;
     if (d) { try { dist = await ouvrir(d.json.c, k, "coffre"); } catch (e) { jeton = null; throw new Error("Ce coffre existe déjà et la phrase ne l'ouvre pas. Reprends la phrase choisie la première fois."); } }
-    cle = k; const g = { proprio: PROPRIO, sel };
+    cle = k; const g = { proprio: PROPRIO, sel, jusqu: new Date(Date.now() + 366 * 86400000).toISOString() };
     if (S.role !== "coach" || !S.coach) { if (!dist) throw new Error("Coffre vide : crée d'abord ton espace coach."); S = { v: 1, role: "coach", coach: Object.assign(dist, { gh: g }) }; }
     else if (dist && !S.coach.pax.length) S.coach = Object.assign(dist, { gh: g }); else S.coach.gh = g;
     const iv = crypto.getRandomValues(new Uint8Array(12)), ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, cle, new TextEncoder().encode(t));

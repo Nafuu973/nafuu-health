@@ -288,6 +288,7 @@ function buildProgramFromTest(test, paxName, p) {
   }
   const program = { cycleWeeks: 4, warmup: SEED_WARMUP.slice(), sessions: sessions };
   adaptProgram(program, paxProfile(p || { tests: [test], pains: [], measures: [] }, test), why, true);
+  if (p && p.program && p.program.parSeances) { program.parSeances = true; program.cycleWeeks = p.program.cycleWeeks; why.push(phraseCycle(program)); }
   return { program: program, reasons: why, testId: test.id, createdAt: new Date().toISOString(), forName: paxName || "" };
 }
 function exMapAll() {
@@ -314,14 +315,16 @@ function paxStatus(p) {
   const last = done.length ? done[done.length - 1] : (p.sessions.length ? p.sessions.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).pop() : null);
   const days = start ? Math.max(0, daysSince(start)) : null;
   const week = days === null ? null : Math.min(weeks, Math.floor(days / 7) + 1);
-  const planned = perWeek * weeks;
+  // Cycle compté en séances : « weeks » est alors le nombre de tours des séances 1, 2, 3. Aucune date, donc aucun retard.
+  const parSeances = !!prog.parSeances, planned = parSeances ? Math.max(1, nums.length) * weeks : perWeek * weeks;
   const next = last ? nums[(nums.indexOf(last.num) + 1) % nums.length] : nums[0];
-  const end = start ? new Date(new Date(start).getTime() + weeks * 7 * 86400000).toISOString() : null;
-  const cycleOver = start && days >= weeks * 7;
+  const fini = parSeances && done.length >= planned;
+  const end = parSeances ? (fini ? done[planned - 1].date : null) : start ? new Date(new Date(start).getTime() + weeks * 7 * 86400000).toISOString() : null;
+  const cycleOver = parSeances ? !!start && fini : start && days >= weeks * 7;
   const last14 = p.sessions.filter(s => daysSince(s.date) !== null && daysSince(s.date) <= 14).length;
   const expected14 = Math.min(perWeek * 2, start ? Math.ceil(Math.min(days, 14) / 7 * perWeek) : perWeek * 2);
   // Attendus : rythme prévu de perWeek séances par semaine depuis le début du cycle
-  const expectedNow = start ? Math.min(planned, Math.floor(Math.min(days, weeks * 7) * perWeek / 7)) : 0;
+  const expectedNow = parSeances ? Math.min(planned, done.length) : start ? Math.min(planned, Math.floor(Math.min(days, weeks * 7) * perWeek / 7)) : 0;
   const late = start && !cycleOver ? Math.max(0, expectedNow - done.length) : 0;
   const grid = [];
   for (let w = 0; w < weeks; w++) {
@@ -331,7 +334,7 @@ function paxStatus(p) {
     const expected = dayIn < 0 ? 0 : dayIn >= 7 ? perWeek : Math.floor(dayIn * perWeek / 7);
     grid.push({ from: from ? from.toISOString() : null, current: dayIn >= 0 && dayIn < 7, past: dayIn >= 7, sessions: inWeek, expected: expected });
   }
-  return { week: week, weeks: weeks, perWeek: perWeek, expectedNow: expectedNow, late: late, grid: grid, done: done.length, planned: planned, next: next, last: last, end: end, cycleOver: !!cycleOver,
+  return { parSeances: parSeances, groupe: parSeances ? Math.max(1, nums.length) : perWeek, week: week, weeks: weeks, perWeek: perWeek, expectedNow: expectedNow, late: late, grid: grid, done: done.length, planned: planned, next: next, last: last, end: end, cycleOver: !!cycleOver,
     last14: last14, expected14: expected14, daysSinceLast: last ? daysSince(last.date) : null };
 }
 /* Test envoyé, résultats pas encore reçus */
@@ -345,7 +348,9 @@ function relanceFor(p, st) {
   const n = p.name.replace(/[^\p{L}\p{N} '-]/gu, "").trim().split(" ")[0] || "";
   if (testPending(p) && daysSince(p.testSentAt) >= 3) return { why: "Test envoyé le " + dayMonth(p.testSentAt) + ", toujours pas reçu",
     text: "Yo " + n + " t'as pu faire le test de départ que je t'ai envoyé le " + dayMonth(p.testSentAt) + " ? Tu le fais tranquille à ton rythme et dès que c'est fini tu m'envoies le rapport depuis l'app comme ça je te prépare ton programme" };
-  if (p.programSentAt && (st.late >= 1 || (st.daysSinceLast !== null && st.daysSinceLast > 5))) return { why: st.late >= 1 ? st.late + " séance" + (st.late > 1 ? "s" : "") + " de retard" : st.daysSinceLast + " jours sans séance",
+  if (st.parSeances) { if (p.programSentAt && st.daysSinceLast !== null && st.daysSinceLast > 7) return { why: st.daysSinceLast + " jours sans séance",
+    text: "Yo " + n + " ça fait " + st.daysSinceLast + " jours sans séance, t'en es à " + st.done + " sur " + st.planned + ", tout va bien de ton côté ? Tu reprends juste là où t'en étais, et si t'as un souci d'emploi du temps ou une douleur dis-le moi on adapte" }; }
+  else if (p.programSentAt && (st.late >= 1 || (st.daysSinceLast !== null && st.daysSinceLast > 5))) return { why: st.late >= 1 ? st.late + " séance" + (st.late > 1 ? "s" : "") + " de retard" : st.daysSinceLast + " jours sans séance",
     text: "Yo " + n + " je vois que t'en es à " + st.done + " séance" + (st.done > 1 ? "s" : "") + " sur " + st.expectedNow + " prévue" + (st.expectedNow > 1 ? "s" : "") + " pour l'instant, tout va bien de ton côté ? Si t'as un souci d'emploi du temps ou une douleur dis-le moi on adapte le programme, et pense à m'envoyer ton rapport après chaque séance" };
   const lm = lastMeasure(p);
   if (p.programSentAt && p.sessions.length && (!lm || daysSince(lm.date) >= 30)) return { why: lm ? "Dernière mesure il y a " + daysSince(lm.date) + " jours" : "Aucune mesure reçue",
@@ -408,7 +413,7 @@ function buildNextProgram(p) {
     if (avg >= 8) why.push("Ressenti moyen de " + avg + "/10 sur ses dernières séances : séances très dures, pas d'augmentation supplémentaire.");
     else if (avg <= 4) why.push("Ressenti moyen de " + avg + "/10 : il a de la marge, les progressions sont justifiées.");
   }
-  if (st.cycleOver) why.push("Son cycle de " + st.weeks + " semaines est terminé : pense aussi à lui envoyer le test de départ.");
+  if (st.cycleOver) why.push("Son cycle de " + (st.parSeances ? st.planned + " séances" : st.weeks + " semaines") + " est terminé : pense aussi à lui envoyer le test de départ.");
   if (!changes.length) return null;
   why.unshift(changes.length + " changement" + (changes.length > 1 ? "s" : "") + " d'après ses " + p.sessions.length + " séance" + (p.sessions.length > 1 ? "s" : "") + " reçue" + (p.sessions.length > 1 ? "s" : "") + ".");
   return { kind: "suite", program: prog, reasons: why, changes: changes, keys: keys, createdAt: new Date().toISOString(), forName: p.name };
@@ -443,8 +448,8 @@ function paxScore(p, st) {
   recent.forEach(s => s.items.forEach(i => i.sets.forEach(x => { if (x.done) sets.push(x); })));
   const parts = [];
   // Assiduité : séances faites sur attendues depuis le début du cycle
-  const assid = st.expectedNow ? Math.min(1, st.done / st.expectedNow) : (st.done ? 1 : null);
-  parts.push({ key: "assiduite", label: "Assiduité", w: 0.4, v: assid, detail: st.expectedNow ? st.done + " faites sur " + st.expectedNow + " attendues" : "Pas encore d'attendu" });
+  const assid = st.parSeances ? (st.expected14 ? Math.min(1, st.last14 / st.expected14) : null) : st.expectedNow ? Math.min(1, st.done / st.expectedNow) : (st.done ? 1 : null);
+  parts.push({ key: "assiduite", label: "Assiduité", w: 0.4, v: assid, detail: st.parSeances ? st.last14 + " en 14 jours, rythme visé " + st.perWeek + " par semaine" : st.expectedNow ? st.done + " faites sur " + st.expectedNow + " attendues" : "Pas encore d'attendu" });
   // Progression : exercices en hausse ou devenus plus faciles
   const prog = progressionSummary(p).filter(x => x.n > 1);
   const up = prog.filter(x => /en hausse|plus facile/.test(x.text)).length;
@@ -474,7 +479,7 @@ function paxSteps(p) {
     { label: "App installée", ok: !!p.connectedAt },
     { label: testIn ? "Test reçu" : p.testSentAt ? "Test demandé" : "Test", ok: testIn, half: !testIn && !!p.testSentAt },
     { label: p.programSentAt && p.programDirty ? "Modifs à envoyer" : "Programme envoyé", ok: !!p.programSentAt && !p.programDirty, half: !!p.programSentAt && !!p.programDirty },
-    { label: p.programSentAt ? (st.cycleOver ? "Cycle terminé" : "Semaine " + st.week + "/" + st.weeks) : "Cycle", ok: !!p.programSentAt && st.cycleOver, half: !!p.programSentAt && !st.cycleOver }
+    { label: p.programSentAt ? (st.cycleOver ? "Cycle terminé" : st.parSeances ? st.done + "/" + st.planned + " séances" : "Semaine " + st.week + "/" + st.weeks) : "Cycle", ok: !!p.programSentAt && st.cycleOver, half: !!p.programSentAt && !st.cycleOver }
   ];
 }
 
@@ -503,7 +508,7 @@ function remainingPlan(p, st) {
   const next = prog.sessions.filter(s => s.num === st.next).map(s => ({ lieu: s.lieu, title: s.title,
     items: s.items.map(i => ({ name: lib[i.exId] ? lib[i.exId].name : i.exId, ex: lib[i.exId], sets: i.sets, target: i.target })) }));
   const daysLeft = st.end ? Math.max(0, Math.ceil((new Date(st.end) - Date.now()) / 86400000)) : null;
-  const deloadFrom = prog.deload && (p.cycleStartAt || p.programSentAt) ? new Date(new Date(p.cycleStartAt || p.programSentAt).getTime() + (st.weeks - 1) * 7 * 86400000).toISOString() : null;
+  const deloadFrom = prog.deload && !st.parSeances && (p.cycleStartAt || p.programSentAt) ? new Date(new Date(p.cycleStartAt || p.programSentAt).getTime() + (st.weeks - 1) * 7 * 86400000).toISOString() : null;
   return { left: left, order: order, next: next, daysLeft: daysLeft, perWeekNeeded: daysLeft ? Math.round(left / daysLeft * 70) / 10 : null, deloadFrom: deloadFrom };
 }
 

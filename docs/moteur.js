@@ -46,11 +46,13 @@ function cleanSessionTpl(s) {
 function sampleProgram() {
   const used = {};
   SEED_SESSIONS.forEach(x => x.items.forEach(i => { used[i.exId] = true; }));
-  return { type: "nafuu-programme", v: 1, issuedAt: new Date().toISOString(), message: "Programme type : remplace-le par celui de ton coach dès que tu le reçois.",
+  // Daté dans le passé : le programme du coach passe toujours devant.
+  return { type: "nafuu-programme", v: 1, issuedAt: "2020-01-01T00:00:00.000Z", cycleStart: new Date().toISOString(), message: "Programme type, pour essayer. Celui de ton coach le remplacera.",
     coach: { name: "", phone: "" }, pax: { id: (S.pax && S.pax.paxId) || "", name: "" }, cycleWeeks: 4, warmup: SEED_WARMUP,
     sessions: SEED_SESSIONS, exercises: SEED_EXERCISES.filter(e => used[e.id]) };
 }
 function importTestRequest(o) {
+  if (espaceVide()) S = { v: 1, role: null };
   if (S.role === "coach") { toast("Ce fichier est une demande de test pour un pax. Ouvre-le sur son téléphone."); return; }
   const coach = { name: str(o.coach && o.coach.name, 80), phone: str(o.coach && o.coach.phone, 20).replace(/\D/g, "") };
   const paxId = str(o.pax && o.pax.id, 40), paxName = str(o.pax && o.pax.name, 80);
@@ -81,11 +83,12 @@ function diffProgrammes(av, ap) {
   return out;
 }
 function importProgram(o, direct) {
+  if (espaceVide()) S = { v: 1, role: null };
   if (S.role === "coach") { toast("Ce lien est un programme pour un pax. Ouvre-le sur son téléphone."); return; }
   const prog = {
     issuedAt: str(o.issuedAt, 40), cycleStart: str(o.cycleStart, 40), message: str(o.message, 1000), deload: !!o.deload, cycleWeeks: Math.max(1, Math.min(52, num(o.cycleWeeks) || 4)),
     warmup: arr(o.warmup, 30).map(x => str(x, 160)), sessions: arr(o.sessions, 40).map(cleanSessionTpl),
-    exercises: arr(o.exercises, 300).map(cleanExercise)
+    exercises: arr(o.exercises, 300).map(cleanExercise), perWeek: Math.max(0, Math.min(7, num(o.perWeek) || 0)), parSeances: !!o.parSeances
   };
   const coach = { name: str(o.coach && o.coach.name, 80), phone: str(o.coach && o.coach.phone, 20).replace(/\D/g, "") };
   const pax = { id: str(o.pax && o.pax.id, 40), name: str(o.pax && o.pax.name, 80) }, bt = cleanBoite(o.boite), rep = cleanReponses(o.reponses);
@@ -94,7 +97,8 @@ function importProgram(o, direct) {
     S.role = "pax";
     const P = S.pax, avant = P.program, ch = avant && P.sessions.length ? diffProgrammes(avant, prog) : [];
     const neufMsg = prog.message && (!avant || prog.message !== avant.message);
-    P.program = prog; P.coach = coach; P.paxId = pax.id || P.paxId;
+    P.program = prog; if (coach.name || coach.phone || !P.coach) P.coach = coach; P.paxId = pax.id || P.paxId;
+    if (o.recu) P.recuCoach = str(o.recu, 40);
     if (bt) P.boite = bt;
     if (o.testRecu) P.testRecu = true;
     const lues = new Set((P.reponses || []).map(r => r.id)), neuves = rep.filter(r => !lues.has(r.id)).map(r => Object.assign(r, { nouveau: true }));
@@ -111,12 +115,16 @@ function importProgram(o, direct) {
   };
   if (S.pax && S.pax.paxId && pax.id && S.pax.paxId !== pax.id) {
     if (direct) return;
-    confirmSheet("Ce programme est pour " + (pax.name || "un autre pax"), "Tu veux quand même le charger sur ce téléphone ?", "Charger", apply);
-  } else apply();
+    return confirmSheet("Ce programme est pour " + (pax.name || "un autre pax"), "Ce n'est pas le tien. Tu veux quand même le charger sur ce téléphone ?", "Charger", apply);
+  }
+  // Un vieux lien retrouvé dans la conversation ne doit pas effacer le programme du moment.
+  const la = S.pax && S.pax.program && Date.parse(S.pax.program.issuedAt), neuf = Date.parse(prog.issuedAt);
+  if (!direct && la && neuf < la - 90000) return confirmSheet("C'est un ancien programme", "Il date du " + frDate(prog.issuedAt) + ". Le tien est plus récent, du " + frDate(S.pax.program.issuedAt) + ".", "Mettre l'ancien quand même", apply);
+  apply();
 }
 
 function importReport(o) {
-  if (S.role !== "coach") { toast("Ce fichier est un rapport pour le coach. Envoie-le-lui."); return; }
+  if (S.role !== "coach") { toast(S.role === "pax" ? "C'est un rapport pour ton coach : envoie-le-lui sur WhatsApp." : "C'est un rapport de pax. Ouvre d'abord ton espace coach."); return; }
   const id = str(o.paxId, 40);
   const forced = importTarget ? S.coach.pax.find(x => x.id === importTarget) : null;
   importTarget = null;
@@ -175,9 +183,17 @@ function importBackup(o) {
     (data.role === "coach" ? data.coach && Array.isArray(data.coach.pax) && Array.isArray(data.coach.exercises)
                            : data.pax && typeof data.pax.profile === "object" && Array.isArray(data.pax.sessions));
   if (!okShape) { toast("Sauvegarde illisible."); return; }
-  confirmSheet("Restaurer cette sauvegarde ?", "Elle remplace toutes les données actuelles de l'app sur ce téléphone.", "Restaurer", () => {
-    S = data; save(); toast("Sauvegarde restaurée."); home();
-  }, true);
+  // Une vieille sauvegarde peut manquer de champs : on complète, l'app ne doit jamais s'ouvrir bancale.
+  const poser = () => {
+    const gh = S.role === "coach" && S.coach ? S.coach.gh : null; delete data.envoi;
+    if (data.role === "pax") { data.pax = Object.assign(newPax(), data.pax); data.pax.boite = cleanBoite(data.pax.boite); }
+    else { data.coach = Object.assign({ name: "", phone: "" }, data.coach); data.coach.pax = data.coach.pax.filter(p => p && p.id).map(p => Object.assign(newCoachPax(p.name || "Pax", p.id), p)); if (gh) data.coach.gh = gh; else delete data.coach.gh; }
+    S = data; save(); toast(data.role === "pax" ? "Tes données sont là." : "Sauvegarde restaurée."); if (PAGE !== data.role) location.href = data.role === "coach" ? "coach.html" : "./"; else home();
+  };
+  const D = data.role === "coach" ? data.coach.pax.length + " pax, " + data.coach.pax.reduce((a, p) => a + (p.sessions || []).length, 0) + " séances" : data.pax.sessions.length + " séance" + (data.pax.sessions.length > 1 ? "s" : "") + " de " + (str(data.pax.profile.firstName, 40) || "pax");
+  const ici = S.role === "coach" && S.coach && S.coach.pax.length ? "ton espace coach avec " + S.coach.pax.length + " pax" : S.role === "pax" && S.pax && (S.pax.sessions.length || S.pax.program) ? "les " + S.pax.sessions.length + " séances de cette app" : "";
+  if (!ici) return poser();
+  confirmSheet("Restaurer cette sauvegarde ?", "Elle contient " + D + (o.date ? ", du " + frDate(str(o.date, 40)) : "") + ". Elle remplace " + ici + ". C'est définitif.", "Remplacer", poser, true);
 }
 
 /* ---------- Création ---------- */

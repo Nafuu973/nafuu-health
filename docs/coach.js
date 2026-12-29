@@ -2,16 +2,16 @@
 /* L'outil du coach : ce qui attend une décision, les pax, les programmes, le coffre. */
 
 VIEWS.coachSetup = function () {
-  const d = { name: "", phone: "" };
+  const d = { name: "", phone: "" }, nomI = input("text", "", v => { d.name = v; }), telI = champTel("Ton numéro WhatsApp", "", v => { d.phone = v; }, "Tes pax t'enverront leurs séances dessus.");
   return screen("Ton espace coach", null, [
-    field("Ton nom, tel que tes pax le verront", input("text", "", v => { d.name = v; })),
-    field("Ton numéro WhatsApp", input("tel", "", v => { d.phone = v; }, { inputmode: "tel", placeholder: "+33 6 12 34 56 78" }), "Avec l'indicatif du pays. Tes pax pourront t'écrire depuis un exercice."),
+    field("Ton nom, tel que tes pax le verront", nomI),
+    telI,
     h("p", { class: "hint", text: "Les données de tes pax restent sur cet appareil. Protège-le avec un code de verrouillage." }),
     h("nav", { class: "menu" }, [navRow("Ouvrir mon coffre GitHub", "Si tu as déjà ton espace sur un autre appareil", () => go("coffre")), navRow("Restaurer une sauvegarde", "Un fichier sauvegarde-coach", () => pickFile()), navRow("Je suis un pax", "Aller vers l'app des pax", () => { location.href = "./"; }), installRow()])
   ], { foot: [h("button", { class: "btn primary big", text: "Créer mon espace", onclick: () => {
-    if (!d.name.trim()) return toast("Indique ton nom.");
-    let ph = d.phone.replace(/[^\d+]/g, ""); if (ph.startsWith("0")) ph = "33" + ph.slice(1); ph = ph.replace(/\D/g, "");
-    S.role = "coach"; S.coach = { name: d.name.trim().slice(0, 80), phone: ph.slice(0, 15), exercises: JSON.parse(JSON.stringify(allSeedExercises())), pax: [] };
+    if (!d.name.trim()) return manque(nomI, "Écris ton nom.");
+    if (!numeroOk(d.phone)) return manque(telI.querySelector("input"), "Vérifie ton numéro : sans lui, tes pax ne peuvent rien t'envoyer.");
+    S.role = "coach"; S.coach = { name: d.name.trim().slice(0, 80), phone: d.phone, exercises: JSON.parse(JSON.stringify(allSeedExercises())), pax: [] };
     save(); home();
   } })] });
 };
@@ -34,13 +34,13 @@ const TONS = { urgent: "à relancer", todo: "à faire", wait: "en attente de lui
 function etatCourt(p, st) {
   if (!p.connectedAt && !p.programSentAt) return p.invitedAt ? "invité le " + shortDate(p.invitedAt) : "pas encore invité";
   if (!p.programSentAt) return p.tests.length ? "test reçu" : "test attendu";
-  return st.cycleOver ? "cycle terminé" : "semaine " + st.week + " sur " + st.weeks;
+  return st.cycleOver ? "cycle terminé" : st.parSeances ? st.done + " séances sur " + st.planned : "semaine " + st.week + " sur " + st.weeks;
 }
 function lignePax(p, actif) {
   const st = paxStatus(p), t = paxTone(p, st);
   return h("button", { class: "pax" + (actif ? " on" : ""), onclick: () => { stack = []; go("coachHome"); go("coachPax", { id: p.id }); } }, [
     h("span", { class: "pax-n" }, [h("strong", { text: p.name }), p.unseen ? h("b", { class: "badge", text: "nouveau" }) : null]),
-    p.programSentAt ? batons(st.planned, st.done, st.perWeek, { label: st.done + " séances sur " + st.planned }) : null,
+    p.programSentAt ? batons(st.planned, Math.min(st.done, st.planned), st.groupe, { label: st.done + " séances sur " + st.planned }) : null,
     h("span", { class: "pax-e ton-" + t, text: etatCourt(p, st) + (t === "ok" ? "" : ", " + TONS[t]) })]);
 }
 
@@ -77,11 +77,16 @@ function decisions(seul) {
     else if (pend) add(2, "action", pend + " progression" + (pend > 1 ? "s" : "") + " à valider pour " + n, vieux + "D'après ses dernières séances.", [["Voir", () => { paxTab[p.id] = "programme"; go("coachPax", { id: p.id }); }]]);
     else if (p.programSentAt && p.programDirty) add(1, "action", "Le programme de " + n + " n'est pas parti", vieux || "Tu l'as modifié sans l'envoyer.", [["Envoyer", () => envoyer(p)], ["Relire", () => go("programEdit", { id: p.id })]]);
     else if (!p.programSentAt && p.tests.length) add(2, "action", "Le test de " + n + " est arrivé", "Son programme attend ta relecture.", [["Relire et envoyer", () => go("programEdit", { id: p.id })]]);
+    if (p.programmeDu && p.programSentAt && !p.programDirty && !p.draft && p.lastReportAt > p.programSentAt && Date.parse(p.programmeDu) < Date.parse(p.programSentAt) - 90000) add(1, "action", n + " n'a pas ouvert ton dernier programme", "Envoyé le " + dayMonth(p.programSentAt) + ". Son dernier rapport vient encore de celui du " + dayMonth(p.programmeDu) + ".", [["Renvoyer", () => envoyer(p)]]);
+    if (!p.invitedAt && !p.connectedAt && !p.programSentAt) add(1, "action", "Invite " + n, numeroOk(p.phone || "") ? "Il reçoit un lien sur WhatsApp, installe l'app et fait son test. Son programme se prépare ensuite ici." : "Il te manque son numéro WhatsApp.", numeroOk(p.phone || "") ? [["Inviter sur WhatsApp", () => sendInvite(p)]] : [["Ajouter son numéro", () => { paxTab[p.id] = "profil"; go("coachPax", { id: p.id }); }]]);
     const r = relanceFor(p, st);
-    if (!p.connectedAt && !p.programSentAt && p.invitedAt && daysSince(p.invitedAt) >= 3 && !recent(p.relancedAt)) add(3, "attente", n + " n'a pas installé l'app", "Invité " + ilya(daysSince(p.invitedAt)) + ".", [["Renvoyer l'invitation", () => { p.relancedAt = new Date().toISOString(); sendInvite(p); }]]);
+    if (!p.connectedAt && !p.programSentAt && p.invitedAt && daysSince(p.invitedAt) >= 3 && !recent(p.relancedAt)) add(3, "attente", n + " n'a pas installé l'app", "Invité " + ilya(daysSince(p.invitedAt)) + ".", [["Renvoyer l'invitation", () => sendInvite(p)]]);
     else if (r && p.phone && !recent(p.relancedAt) && !st.cycleOver) add(/mesure/i.test(r.why) ? 5 : 3, "attente", /mesure/i.test(r.why) ? "Pas de mesure récente pour " + n : "Relance " + n, r.why + ".", [["Relancer sur WhatsApp", () => { p.relancedAt = new Date().toISOString(); save(); openWhatsApp(p.phone, r.text); }]]);
+    if (p.programSentAt && !p.program.parSeances && p.sessions.length >= 6 && st.expectedNow - st.done >= 3 && !recent(p.seancesNon, 60)) add(3.5, "idee", "Compte le cycle de " + n + " en séances", st.done + " séances faites sur " + st.expectedNow + " prévues : son emploi du temps ne suit pas les semaines. En séances, il finit ses " + st.planned + " à son rythme et n'est plus « en retard ».", [["Passer en séances", () => { compterEnSeances(p.program, true); if (p.draft) { compterEnSeances(p.draft.program, true); redire(p.draft); } p.programDirty = true; save(); toast("Cycle de " + n + " compté en séances. Ça part avec ton prochain envoi."); render(); }], ["Pas maintenant", () => { p.seancesNon = new Date().toISOString(); save(); render(); }]]);
     const sf = signalFaible(p); if (sf && !recent(p.etalonNon, 28)) add(4, "idee", "Trouve la vraie limite de " + n, "Ses efforts tournent autour de " + String(sf).replace(".", ",") + " sur 10 et tout est toujours propre : tu règles sa progression à l'aveugle. Une série étalon par séance, poussée jusqu'à une répétition de la limite, te donne son vrai niveau.", [["Ajouter à son programme", () => ajouterEtalon(p)], ["Pas maintenant", () => { p.etalonNon = new Date().toISOString(); save(); render(); }]]);
   });
+  if (!seul && GH.conf() && GH.etat.mode === "erreur") out.push({ rang: 0.5, ton: "action", titre: "Le coffre ne s'enregistre plus", texte: GH.etat.erreur + (/jeton/i.test(GH.etat.erreur) ? " Tes données restent sur cet appareil en attendant." : ""), boutons: [/jeton/i.test(GH.etat.erreur) ? ["Remettre un jeton", () => go("coffre", { refaire: true })] : ["Réessayer", () => GH.synchroniser(true).then(render, render)]] });
+  if (!seul && GH.pret() && GH.conf().jusqu && Date.parse(GH.conf().jusqu) - Date.now() < 21 * 86400000) out.push({ rang: 1, ton: "action", titre: "Ton jeton GitHub expire bientôt", texte: "Vers le " + dayMonth(GH.conf().jusqu) + ". Après, l'envoi direct et la sauvegarde s'arrêtent sur cet appareil.", boutons: [["Le remplacer", () => go("coffre", { refaire: true })]] });
   if (!seul) { const donnees = C.pax.some(p => p.sessions.length || p.tests.length), j = daysSince(C.lastBackupAt);
     if (!GH.conf()) out.push({ rang: 2.5, ton: "action", titre: "Active l'envoi direct", texte: "Aujourd'hui, valider et envoyer sont deux gestes, et tes données ne sont que sur cet appareil. Avec ton GitHub, un programme validé arrive seul dans l'app du pax, et ton espace se retrouve sur ton téléphone et ton iPad.", boutons: [["Mettre en place", () => go("coffre")]] });
     else if (!GH.pret()) out.push({ rang: 1, ton: "action", titre: "Coffre verrouillé sur cet appareil", texte: "Rouvre-le pour retrouver l'envoi direct et la sauvegarde.", boutons: [["Ouvrir", () => go("coffre")]] });
@@ -102,7 +107,7 @@ function carteDecision(d) {
 VIEWS.coachHome = function () {
   const C = S.coach, d = decisions(), act = d.filter(x => x.ton !== "idee" && x.ton !== "attente").length, sem = C.pax.reduce((a, p) => a + p.sessions.filter(s => daysSince(s.date) < 7).length, 0);
   return screen("Aujourd'hui", act ? act + " décision" + (act > 1 ? "s" : "") + " t'attend" + (act > 1 ? "ent" : "") + ", " + sem + " séance" + (sem > 1 ? "s" : "") + " faite" + (sem > 1 ? "s" : "") + " cette semaine" : "Tout est en ordre, " + sem + " séance" + (sem > 1 ? "s" : "") + " cette semaine", [
-    h("div", { class: "row" }, [h("button", { class: "btn", text: "Importer un rapport", onclick: () => go("paste", { title: "Importer un rapport", lead: "Dans WhatsApp, reste appuyé sur le message de ton pax, copie-le, puis colle-le ici." }) }), h("button", { class: "btn", text: "Ajouter un pax", onclick: () => go("coachAddPax") })]),
+    h("div", { class: "row" }, [h("button", { class: "btn", text: "Coller un rapport", onclick: () => go("paste", { title: "Coller un rapport", lead: "Tu peux copier plusieurs messages d'un coup : ils sont tous importés." }) }), h("button", { class: "btn", text: "Ajouter un pax", onclick: () => go("coachAddPax") })]),
     d.length ? h("ul", { class: "decs" }, d.map(carteDecision)) : null,
     h("section", { class: "seulement-tel" }, [h("h2", { text: "Tes pax" }), C.pax.length ? h("ul", { class: "liste-pax" }, paxTries().map(p => h("li", null, lignePax(p)))) : h("p", { text: "Ajoute ton premier pax : il reçoit une invitation, fait son test, et son programme se prépare ici." })]),
     h("nav", { class: "menu seulement-tel" }, [navRow("Bibliothèque", C.exercises.length + " exercices", () => go("library")), navRow("Réglages", "Coffre GitHub, profil, sauvegarde", () => go("coachSettings")), installRow()]),
@@ -128,35 +133,65 @@ function fichierProgramme(p) {
   const exs = coachEx(), used = {};
   p.program.sessions.forEach(s => s.items.forEach(i => { if (exs[i.exId]) used[i.exId] = exs[i.exId]; }));
   const f = { type: "nafuu-programme", v: 1, issuedAt: new Date().toISOString(), message: (p.messageDraft || "").slice(0, 1000), coach: { name: S.coach.name, phone: S.coach.phone }, pax: { id: p.id, name: p.name },
-    cycleWeeks: p.program.cycleWeeks, warmup: p.program.warmup, sessions: p.program.sessions, exercises: Object.values(used), deload: !!p.program.deload, boite: p.boite || null, testRecu: p.tests.length > 0,
+    cycleWeeks: p.program.cycleWeeks, warmup: p.program.warmup, sessions: p.program.sessions, exercises: Object.values(used), deload: !!p.program.deload, perWeek: p.program.perWeek || 0, parSeances: !!p.program.parSeances, boite: p.boite || null, testRecu: p.tests.length > 0,
     reponses: (p.reponses || []).slice(-8).map(r => ({ id: r.id, date: r.date, exId: r.exId, texte: r.texte })) };
   // Le cycle ne repart à zéro que pour un nouveau cycle ; une simple mise à jour garde le début du cycle en cours.
-  if (p.newCycle || !p.cycleStartAt) { p.cycleStartAt = p.newCycle || !p.programSentAt ? f.issuedAt : p.programSentAt; p.newCycle = false; }
-  f.cycleStart = p.cycleStartAt;
+  f.cycleStart = p.newCycle || !p.cycleStartAt ? (p.newCycle || !p.programSentAt ? f.issuedAt : p.programSentAt) : p.cycleStartAt;
+  f.recu = p.sessions.reduce((a, s) => (s.date > a ? s.date : a), "");
   return f;
 }
+/* Parti pour de vrai : c'est ici, et seulement ici, qu'un programme devient « envoyé ». */
+function marquerEnvoye(p, e) { p.envoye = e.sessions; p.programSentAt = e.issuedAt; p.cycleStartAt = e.cycleStart; p.newCycle = false; p.maj = e.issuedAt; p.messageDraft = "";
+  p.programDirty = JSON.stringify(p.program.sessions) !== JSON.stringify(e.sessions); if (e.cle) p.cleEnvoyee = true; save(); }
+/* Un cycle se compte en semaines, ou en séances pour ceux qui ont des horaires irréguliers. */
+const tourDe = P => Math.max(1, new Set(P.sessions.map(s => s.num)).size);
+function compterEnSeances(P, oui) {
+  if (!!P.parSeances === oui) return; const n = tourDe(P), r = P.perWeek || n;
+  if (oui) P.cycleWeeks = Math.max(1, Math.round(r * (P.cycleWeeks || 4) / n)); else P.cycleWeeks = Math.max(1, Math.ceil(n * P.cycleWeeks / r));
+  P.parSeances = oui;
+}
+const redire = D => { D.reasons = D.reasons.map(r => (r.startsWith("Nouveau cycle de ") ? phraseCycle(D.program) : r)); };
+function dureeCycle(P, maj) {
+  const n = tourDe(P), r = P.perWeek || n, w = P.cycleWeeks || 4, total = P.parSeances ? n * w : r * w, sem = Math.round(total / r);
+  return h("section", null, [h("h2", { text: "Son cycle" }), segment([[false, "En semaines"], [true, "En séances"]], !!P.parSeances, v => { compterEnSeances(P, v); maj(); }, "Compter le cycle"),
+    h("div", { class: "i-row cycle" }, [h("span", { class: "hint", text: P.parSeances ? (n > 1 ? "Tours des " + n + " séances" : "Séances") : "Semaines" }), stepper(w, 1, 1, v => { P.cycleWeeks = Math.round(v); maj(); }, 26),
+      h("span", { class: "hint", text: "Par semaine" }), stepper(r, 1, 1, v => { P.perWeek = Math.round(v); maj(); }, 7)]),
+    h("p", { class: "hint", text: P.parSeances ? total + " séances à finir, peu importe le temps : environ " + sem + " semaine" + (sem > 1 ? "s" : "") + " à ce rythme. Jamais « en retard »." + (P.deload ? " Les " + n + " dernières sont allégées." : "") : total + " séances. Le cycle s'arrête à la date prévue, même s'il en reste." })]);
+}
+/* Ce qui ferait un programme bancal dans l'app du pax */
+function soucisProgramme(p) {
+  const lib = coachEx(), P = p.program, vides = P.sessions.filter(s => !s.items.some(i => lib[i.exId])), nuls = P.sessions.flatMap(s => s.items.filter(i => lib[i.exId] && i.target < 1).map(i => lib[i.exId].name + ", séance " + s.num + " " + s.lieu));
+  return { vides, nuls, rien: vides.length === P.sessions.length };
+}
 async function envoyer(p, force) {
+  const so = soucisProgramme(p);
+  if (so.rien) return sheet("Le programme est vide", [h("p", { text: "Ajoute au moins une séance avec un exercice avant de l'envoyer." })], [h("button", { class: "btn primary", text: "Modifier le programme", onclick: e => { e.target.closest(".sheet-wrap").remove(); go("programEdit", { id: p.id }); } })]);
+  if (so.nuls.length) return sheet("Un exercice est à zéro", [h("p", { text: so.nuls.join(". ") + "." }), h("p", { class: "hint", text: "Mets un nombre de répétitions ou retire l'exercice." })], [h("button", { class: "btn primary", text: "Corriger", onclick: e => { e.target.closest(".sheet-wrap").remove(); go("programEdit", { id: p.id }); } })]);
+  if (so.vides.length) return confirmSheet(so.vides.length > 1 ? "Des séances sont vides" : "La séance " + so.vides[0].num + " " + so.vides[0].lieu + " est vide", so.vides.map(s => "Séance " + s.num + " " + s.lieu).join(", ") + ". Il ne pourrait rien y faire.", "Retirer et envoyer", () => { p.program.sessions = p.program.sessions.filter(s => !so.vides.includes(s)); save(); envoyer(p, force); });
   if (!p.tests.length && !p.programSentAt && !force) return confirmSheet("Envoyer sans test ?", "Tu n'as pas reçu son test : ce programme est celui de base, pas adapté à son âge, son corps ni son objectif.", "Envoyer quand même", () => envoyer(p, true));
   if (GH.pret() && !p.boite) p.boite = nouvelleBoite();
-  const f = fichierProgramme(p), marque = () => { p.envoye = JSON.parse(JSON.stringify(f.sessions)); p.programSentAt = f.issuedAt; p.programDirty = false; p.maj = f.issuedAt; p.messageDraft = ""; save(); };
+  const f = fichierProgramme(p), envoi = { id: p.id, issuedAt: f.issuedAt, cycleStart: f.cycleStart, sessions: JSON.parse(JSON.stringify(f.sessions)), cle: !!p.boite };
   if (GH.pret()) {
     toast("Envoi en cours…");
-    try { await GH.deposer(p, f); } catch (e) { render(); return sheetEchec(p, f, marque, e.message); }
-    if (p.cleEnvoyee) { marque(); render();
+    try { await GH.deposer(p, f); } catch (e) { render(); return sheetEchec(p, f, envoi, e.message); }
+    if (p.cleEnvoyee) { marquerEnvoye(p, envoi); render();
       const w = sheet("C'est dans l'app de " + prenom(p), [h("p", { text: "Il le verra en ouvrant Nafuu Health. GitHub peut mettre jusqu'à cinq minutes à diffuser la mise à jour." })], [h("button", { class: "btn ghost", text: "Le prévenir sur WhatsApp", onclick: () => { w.remove(); openWhatsApp(p.phone, "Yo " + prenom(p) + " ton programme est à jour, ouvre l'app tu verras ce qui change"); } }), h("button", { class: "btn primary", text: "Fermer", onclick: () => w.remove() })]); return; }
   }
-  parWhatsApp(p, f, marque);
+  parWhatsApp(p, f, envoi);
 }
-function parWhatsApp(p, f, marque) {
+function parWhatsApp(p, f, envoi) {
   const intro = (f.message ? f.message.slice(0, 300) + "\n\n" : "") + "Ton programme est prêt. Appuie sur le lien pour l'ouvrir dans Nafuu Health :";
-  if (p.boite) p.cleEnvoyee = true; marque(); render();
+  attendre("programme", envoi); render();
   sendLink(f, intro, p.phone, "programme-" + p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".json");
 }
-function sheetEchec(p, f, marque, pourquoi) { const w = sheet("L'envoi direct n'a pas marché", [h("p", { text: pourquoi || "Pas de réseau." }), h("p", { class: "hint", text: "Le programme n'est pas marqué comme envoyé." })], [h("button", { class: "btn ghost", text: "Réessayer plus tard", onclick: () => w.remove() }), h("button", { class: "btn primary", text: "Envoyer sur WhatsApp", onclick: () => { w.remove(); parWhatsApp(p, f, marque); } })]); }
+ENVOIS.programme = { question: e => "As-tu appuyé sur Envoyer dans WhatsApp ? Si non, " + prenom(paxDe(e)) + " garde l'ancien programme.", oui: e => { const p = paxDe(e); if (p.id) { marquerEnvoye(p, e); toast("Programme de " + prenom(p) + " noté comme envoyé."); } }, non: e => { const p = paxDe(e); if (p.id) envoyer(p, true); } };
+ENVOIS.invitation = { question: e => "As-tu appuyé sur Envoyer dans WhatsApp ? Si non, " + prenom(paxDe(e)) + " n'a pas son invitation.", oui: e => { const p = paxDe(e); if (p.id) { p.invitedAt = new Date().toISOString(); save(); } }, non: e => { const p = paxDe(e); if (p.id) sendInvite(p); } };
+ENVOIS.test = { question: e => "As-tu appuyé sur Envoyer dans WhatsApp ? Si non, " + prenom(paxDe(e)) + " n'a pas son test.", oui: e => { const p = paxDe(e); if (p.id) { p.testSentAt = e.le; save(); } }, non: e => { const p = paxDe(e); if (p.id) sendTest(p); } };
+function paxDe(e) { return S.coach.pax.find(p => p.id === e.id) || { name: "ton pax" }; }
+function sheetEchec(p, f, envoi, pourquoi) { const w = sheet("L'envoi direct n'a pas marché", [h("p", { text: pourquoi || "Pas de réseau." }), h("p", { class: "hint", text: "Le programme n'est pas marqué comme envoyé." })], [h("button", { class: "btn ghost", text: "Réessayer plus tard", onclick: () => w.remove() }), h("button", { class: "btn primary", text: "Envoyer sur WhatsApp", onclick: () => { w.remove(); parWhatsApp(p, f, envoi); } })]); }
 function coachBackup() {
-  S.coach.lastBackupAt = new Date().toISOString(); save(); const c = Object.assign({}, S.coach); delete c.gh;
-  shareFile("sauvegarde-coach-" + new Date().toISOString().slice(0, 10) + ".json", { type: "nafuu-sauvegarde", v: 1, date: new Date().toISOString(), data: { v: 1, role: "coach", coach: c } });
-  render();
+  const c = Object.assign({}, S.coach); delete c.gh;
+  shareFile("sauvegarde-coach-" + new Date().toISOString().slice(0, 10) + ".json", { type: "nafuu-sauvegarde", v: 1, date: new Date().toISOString(), data: { v: 1, role: "coach", coach: c } }, "", () => { S.coach.lastBackupAt = new Date().toISOString(); save(); render(); });
 }
 
 /* ---------- Fiche d'un pax ---------- */
@@ -188,10 +223,10 @@ VIEWS.coachPax = function (params) {
   ], { large: true, classe: "fiche", droite: p.phone ? h("button", { class: "btn small", text: "WhatsApp", onclick: () => openWhatsApp(p.phone, "") }) : null });
 };
 function ongletSuivi(p, st, lib) {
-  if (!p.sessions.length) return [remainingSection(p), p.programSentAt ? h("section", null, [h("h2", { text: "Cycle" }), batons(st.planned, 0, st.perWeek, { classe: "grands" })]) : null];
+  if (!p.sessions.length) return [remainingSection(p), p.programSentAt ? h("section", null, [h("h2", { text: "Cycle" }), batons(st.planned, 0, st.groupe, { classe: "grands" })]) : null];
   const c = chargeSeances(p.sessions, lib, 28), ser = serieExercices(p.sessions), f = p.sessions.filter(s => s.forme).slice(-1)[0], dep = p.programmeDu;
   return [
-    h("section", null, [h("h2", { text: st.cycleOver ? "Cycle terminé le " + dayMonth(st.end) : "Semaine " + st.week + " sur " + st.weeks }), batons(st.planned, st.done, st.perWeek, { classe: "grands", enCours: !st.cycleOver, label: st.done + " séances sur " + st.planned }),
+    h("section", null, [h("h2", { text: st.cycleOver ? "Cycle terminé le " + dayMonth(st.end) : st.parSeances ? "Cycle de " + st.planned + " séances" : "Semaine " + st.week + " sur " + st.weeks }), batons(st.planned, Math.min(st.done, st.planned), st.groupe, { classe: "grands", enCours: !st.cycleOver, label: st.done + " séances sur " + st.planned }),
       h("p", { text: st.done + " séance" + (st.done > 1 ? "s" : "") + " sur " + st.planned + ". " + (st.last ? "Dernière : séance " + st.last.num + " " + st.last.lieu + ", " + ilya(daysSince(st.last.date)) + (st.last.feeling !== null ? ", ressenti " + st.last.feeling + "/10" : "") + "." : "") }),
       f ? h("p", { class: "hint", text: "Forme avant sa dernière séance notée : nuit " + f.forme.sommeil + "/5, énergie " + f.forme.energie + "/5, courbatures " + f.forme.courbatures + "/5" + (f.allege ? ". Il a pris la version allégée." : ".") }) : null,
       h("p", { class: "hint", text: dep ? "Dans son app : programme du " + frDate(dep) + "." : p.programSentAt ? "Dernier programme envoyé le " + frDate(p.programSentAt) + "." : "" })]),
@@ -223,9 +258,9 @@ function ongletProfil(p) {
       h("p", { class: "hint", text: !GH.conf() ? "Envoi direct pas activé." : p.directOk ? "Envoi direct actif : son app relève sa boîte." : p.cleEnvoyee ? "Clé envoyée. L'envoi direct sera confirmé par son prochain rapport." : "L'envoi direct s'active au prochain lien envoyé sur WhatsApp." }),
       h("div", { class: "row" }, [h("button", { class: p.connectedAt ? "btn ghost" : "btn primary", text: p.invitedAt ? "Renvoyer l'invitation" : "Inviter sur WhatsApp", onclick: () => sendInvite(p) }), p.connectedAt ? null : h("button", { class: "btn ghost", text: "Il m'a prévenu", onclick: () => { p.connectedAt = new Date().toISOString(); save(); render(); } }),
         p.cleEnvoyee ? h("button", { class: "btn ghost", text: "Renvoyer la clé par WhatsApp", onclick: () => { p.cleEnvoyee = false; save(); envoyer(p); } }) : null])]),
-    field("Son WhatsApp", input("tel", p.phone ? "+" + p.phone : "", v => { let d = v.replace(/[^\d+]/g, ""); if (d.startsWith("0")) d = "33" + d.slice(1); p.phone = d.replace(/\D/g, "").slice(0, 15); save(); }, { inputmode: "tel", placeholder: "+33 6 12 34 56 78" })),
+    champTel("Son WhatsApp", p.phone, d => { p.phone = d; save(); }, "Pour lui envoyer ses programmes."),
     field("Notes privées", area(p.notes, v => { p.notes = v.slice(0, 5000); save(); }, 4), "Jamais envoyées au pax."),
-    h("button", { class: "link danger", text: "Supprimer ce pax et ses données", onclick: () => confirmSheet("Supprimer " + p.name + " ?", "Son programme, ses rapports, ses tests et tes notes seront effacés de tes appareils, sans retour possible. Sa boîte est retirée de GitHub ; ses anciennes versions chiffrées restent dans l'historique du dépôt, illisibles sans la clé.", "Supprimer", () => { GH.vider(p).catch(() => toast("Boîte pas encore retirée de GitHub : supprime-la à la main dans le dépôt relais.")); S.coach.pax = S.coach.pax.filter(x => x.id !== p.id); save(); back(); }, true) })];
+    h("button", { class: "link danger", text: "Supprimer ce pax et ses données", onclick: () => confirmerEnEcrivant("Supprimer " + p.name + " ?", "Son programme, ses rapports, ses tests et tes notes seront effacés de tes appareils, sans retour possible. Sa boîte est retirée de GitHub ; ses anciennes versions chiffrées restent dans l'historique du dépôt, illisibles sans la clé.", prenom(p), "Supprimer", () => { GH.vider(p).catch(() => toast("Boîte pas encore retirée de GitHub : supprime-la à la main dans le dépôt relais.")); S.coach.pax = S.coach.pax.filter(x => x.id !== p.id); save(); back(); toast(p.name + " est supprimé."); }) })];
 }
 /* Recherche dans la bibliothèque : texte et groupe de muscles */
 const filtre = { q: "", g: -1 };
@@ -237,24 +272,34 @@ function barreFiltre(maj) {
 
 /* ---------- Coffre GitHub ---------- */
 
-VIEWS.coffre = function () {
-  const n = "https://github.com/new?owner=" + GH.PROPRIO, jet = "https://github.com/settings/personal-access-tokens/new?name=Nafuu+Health+" + (isIOS() ? "iPad" : "telephone") + "&description=" + encodeURIComponent("Coffre et relais de Nafuu Health") + "&target_name=" + GH.PROPRIO + "&expires_in=366&contents=write";
+VIEWS.coffre = function (params) {
+  const n = "https://github.com/new?owner=" + GH.PROPRIO, jet = "https://github.com/settings/personal-access-tokens/new?name=Nafuu+Health+" + (isIOS() ? "iPad" : "telephone") + "+" + new Date().toISOString().slice(0, 10) + "&description=" + encodeURIComponent("Coffre et relais de Nafuu Health") + "&target_name=" + GH.PROPRIO + "&expires_in=366&contents=write";
   const lien = (l, u) => h("a", { class: "btn ghost small", href: u, target: "_blank", rel: "noopener noreferrer", text: l });
-  let t = "", ph = "";
-  if (GH.pret()) return screen("Coffre GitHub", null, [h("p", { "data-gh": GH.etat.mode, text: GH.resume() }), h("p", { text: "Tes données sont enregistrées dans ton dépôt privé, chiffrées, à chaque modification. Sur un autre appareil, ouvre l'app et choisis « Ouvrir mon coffre GitHub »." }),
-    h("div", { class: "row" }, [h("button", { class: "btn primary", text: "Synchroniser maintenant", onclick: () => GH.synchroniser(true).then(() => toast("Coffre à jour.")).catch(e => toast(GH.etat.erreur || e.message)) })]),
+  if (GH.pret() && !params.refaire) return screen("Coffre GitHub", null, [h("p", { class: "lead", "data-gh": GH.etat.mode, text: GH.resume() }), h("p", { text: "Tes données sont enregistrées dans ton dépôt privé, chiffrées, à chaque modification. Sur un autre appareil : ouvre l'app, « Ouvrir mon coffre GitHub », puis « J'ai déjà un coffre »." }),
+    h("div", { class: "row" }, [h("button", { class: "btn primary", text: "Synchroniser maintenant", onclick: () => GH.synchroniser(true).then(() => toast("Coffre à jour.")).catch(e => toast(GH.etat.erreur || e.message)) }), h("button", { class: "btn ghost", text: "Remplacer le jeton", onclick: () => go("coffre", { refaire: true }) })]),
     h("button", { class: "link danger", text: "Retirer le coffre de cet appareil", onclick: () => confirmSheet("Retirer le coffre d'ici ?", "Tes données restent sur cet appareil et dans GitHub. Pour couper l'accès pour de bon, supprime aussi le jeton dans GitHub.", "Retirer", () => GH.oublier().then(render), true) })]);
-  const bouton = h("button", { class: "btn primary big", text: "Ouvrir le coffre", onclick: async () => { bouton.disabled = true; bouton.textContent = "Ouverture…"; try { await GH.connecter(t, ph); toast("Coffre ouvert."); home(); } catch (e) { toast(e.message || "Ouverture impossible."); bouton.disabled = false; bouton.textContent = "Ouvrir le coffre"; } } });
-  return screen("Coffre GitHub", "Trois minutes, une seule fois par appareil", [
-    h("p", { text: "Ton espace se sauvegarde tout seul, se retrouve sur tous tes appareils, et tes programmes arrivent directement chez tes pax. Tout est chiffré avant de partir : GitHub ne voit rien." }),
-    h("ol", { class: "steps" }, [
-      h("li", null, ["Crée le dépôt privé du coffre. Vérifie que « Private » est coché, puis valide. ", lien("Créer " + GH.COFFRE, n + "&name=" + GH.COFFRE + "&visibility=private&description=Coffre+chiffre")]),
-      h("li", null, ["Crée le dépôt public qui porte les boîtes chiffrées de tes pax. ", lien("Créer " + GH.REL, n + "&name=" + GH.REL + "&visibility=public&description=Boites+chiffrees")]),
-      h("li", null, ["Crée le jeton. Dans « Repository access », choisis « Only select repositories » et coche seulement ces deux dépôts. Ne coche jamais nafuu-health. ", lien("Créer le jeton", jet)]),
-      h("li", { text: "Copie le jeton, colle-le ici et choisis ta phrase secrète." })]),
-    field("Jeton GitHub", input("password", "", v => { t = v; }, { autocomplete: "off", autocapitalize: "off", spellcheck: "false" }), "Il reste sur cet appareil, chiffré. Un jeton par appareil : si tu en perds un, tu supprimes son jeton."),
-    field("Phrase secrète", input("password", "", v => { ph = v; }, { autocomplete: "new-password" }), "14 caractères au moins, par exemple quatre mots sans lien. La même sur tous tes appareils."),
-    h("p", { class: "warn", text: "Note cette phrase hors de ton téléphone. Si tu l'oublies, personne ne peut ouvrir le coffre, ni moi, ni GitHub." })
+  const mode = params.mode || (params.refaire || S.role !== "coach" ? "autre" : "premier"), premier = mode === "premier"; let t = "", ph = "", ph2 = "";
+  const secret = (f, auto) => input("password", "", f, { autocomplete: auto, autocapitalize: "off", spellcheck: "false" });
+  const jI = secret(v => { t = v; }, "off"), pI = secret(v => { ph = v; }, premier ? "new-password" : "current-password"), p2 = secret(v => { ph2 = v; }, "new-password");
+  const bouton = h("button", { class: "btn primary big", text: premier ? "Créer le coffre" : "Ouvrir le coffre", onclick: async () => {
+    if (!t.trim()) return manque(jI, "Colle ton jeton.");
+    if (ph.length < 14) return manque(pI, premier ? "Phrase trop courte : 14 caractères au moins, par exemple quatre mots sans lien." : "Ta phrase secrète fait au moins 14 caractères.");
+    if (premier && ph !== ph2) return manque(p2, "Les deux phrases ne sont pas identiques.");
+    const l = bouton.textContent; bouton.disabled = true; bouton.textContent = "Un instant…";
+    try { await GH.connecter(t, ph, mode); home(); toast("Coffre ouvert. Tout s'enregistre maintenant tout seul."); } catch (e) { toast(e.message || "Ouverture impossible."); bouton.disabled = false; bouton.textContent = l; } } });
+  const et = (titre, texte, b) => h("li", null, [h("strong", { text: titre }), texte ? h("p", { text: texte }) : null, b || null]);
+  const etJeton = et("Crée le jeton de cet appareil", "Dans « Repository access », choisis « Only select repositories » et coche seulement " + GH.COFFRE + " et " + GH.REL + ". Jamais nafuu-health. Puis « Generate token », et copie-le tout de suite : GitHub ne le montre qu'une fois.", lien("Créer le jeton", jet));
+  return screen(params.refaire ? "Remplacer le jeton" : "Coffre GitHub", params.refaire ? null : "Trois minutes, une seule fois par appareil", [
+    params.refaire ? null : segment([["premier", "Premier appareil"], ["autre", "J'ai déjà un coffre"]], mode, v => { params.mode = v; render(); }, "Cas"),
+    h("p", { text: premier ? "Ton espace se sauvegarde tout seul, se retrouve sur tous tes appareils, et tes programmes arrivent directement chez tes pax. Tout est chiffré avant de partir : GitHub ne voit rien." : params.refaire ? "Il te faut un jeton neuf et ta phrase secrète habituelle. Tes données ne bougent pas." : "Il te faut un jeton pour cet appareil et la phrase secrète choisie la première fois." }),
+    h("ol", { class: "etapes" }, (premier ? [
+      et("Crée le coffre", "Vérifie que « Private » est coché, puis valide.", lien("Créer " + GH.COFFRE, n + "&name=" + GH.COFFRE + "&visibility=private&description=Coffre+chiffre")),
+      et("Crée le relais", "Celui-ci est public : il porte les programmes chiffrés, illisibles sans la clé de chaque pax.", lien("Créer " + GH.REL, n + "&name=" + GH.REL + "&visibility=public&description=Boites+chiffrees"))] : []).concat([etJeton, et("Reviens ici et remplis les cases")])),
+    field("Jeton GitHub", jI, "Il commence par github_pat_. Il reste sur cet appareil, chiffré."),
+    field("Phrase secrète", pI, premier ? "14 caractères au moins, par exemple quatre mots sans lien." : "Celle de la première fois, à l'identique."),
+    premier ? field("Encore une fois la phrase", p2) : null,
+    h("label", { class: "check" }, [h("input", { type: "checkbox", onchange: e => [jI, pI, p2].forEach(x => { x.type = e.target.checked ? "text" : "password"; }) }), h("span", { text: "Montrer ce que j'écris" })]),
+    premier ? h("p", { class: "warn", text: "Note cette phrase hors de ton téléphone. Si tu l'oublies, personne ne peut ouvrir le coffre, ni moi, ni GitHub." }) : null
   ], { foot: [bouton] });
 };
 VIEWS.coachSettings = function () {
@@ -262,9 +307,9 @@ VIEWS.coachSettings = function () {
   return screen("Réglages", null, [
     h("nav", { class: "menu" }, [navRow("Coffre GitHub", GH.resume(), () => go("coffre")), navRow("Sauvegarder dans un fichier", C.lastBackupAt ? "Dernière sauvegarde le " + frDate(C.lastBackupAt) : "Pax, programmes, rapports, bibliothèque", coachBackup), navRow("Restaurer une sauvegarde", null, () => pickFile()), installRow()]),
     field("Ton nom", input("text", C.name, v => { C.name = v.slice(0, 80); save(); })),
-    field("Ton numéro WhatsApp", input("tel", C.phone ? "+" + C.phone : "", v => { C.phone = v.replace(/\D/g, "").slice(0, 15); save(); }, { inputmode: "tel" })),
+    champTel("Ton numéro WhatsApp", C.phone, d => { C.phone = d; save(); }, "Tes pax t'envoient leurs séances dessus."),
     h("section", null, [h("h2", { text: "Comment l'app progresse" }), h("ul", { class: "list" }, ["Toutes les séries propres, effort 7 ou moins : une ou deux répétitions de plus.", "Plafond de l'objectif atteint : variante plus difficile.", "Effort 9 ou 10 deux séances de suite : variante plus facile.", "Douleur sur un exercice : on allège tout de suite.", "Doute écrit par le pax : on ne monte pas ce geste tant que tu n'as pas répondu.", "Série étalon : son vrai maximum estimé, on repart à 60 %."].map(x => h("li", { text: x }))), h("p", { class: "hint", text: "Ce sont des propositions. Rien ne part sans toi." })]),
-    h("button", { class: "link danger", text: "Tout effacer de cet appareil", onclick: () => confirmSheet("Tout effacer ?", "Tes pax, leurs rapports, tes programmes et ta bibliothèque seront supprimés de cet appareil, sans retour possible." + (GH.pret() ? " Ton coffre GitHub n'est pas touché." : " Tu n'as pas de coffre : fais une sauvegarde avant."), "Tout effacer", () => { GH.oublier().finally(wipe); }, true) }),
+    h("button", { class: "link danger", text: "Tout effacer de cet appareil", onclick: () => confirmerEnEcrivant("Tout effacer ?", "Tes pax, leurs rapports, tes programmes et ta bibliothèque seront supprimés de cet appareil, sans retour possible." + (GH.pret() ? " Ton coffre GitHub n'est pas touché." : " Tu n'as pas de coffre : fais une sauvegarde avant."), "effacer", "Tout effacer", () => { GH.oublier().finally(wipe); }) }),
     h("p", { class: "hint", text: "Les données de santé de tes pax sont sur cet appareil : garde-le verrouillé." })
   ]);
 };
@@ -321,6 +366,8 @@ function remainingSection(p) {
       plan.perWeekNeeded !== null ? h("dd", { class: plan.perWeekNeeded > st.perWeek + 0.5 ? "bad" : "", text: plan.perWeekNeeded > st.perWeek + 0.5
         ? "Il faudrait " + String(plan.perWeekNeeded).replace(".", ",") + " séances par semaine pour tout finir (prévu " + st.perWeek + "). Il en fera environ " + Math.round(plan.daysLeft / 7 * st.perWeek) + " d'ici la fin : le cycle suivant repartira de ses derniers résultats, pas besoin de rattraper."
         : String(plan.perWeekNeeded).replace(".", ",") + " séances par semaine (prévu " + st.perWeek + ")" }) : null,
+      st.parSeances && p.program.deload ? h("dt", { text: "Fin allégée" }) : null,
+      st.parSeances && p.program.deload ? h("dd", { text: "Les " + st.groupe + " dernières séances, une série de moins partout" }) : null,
       plan.deloadFrom ? h("dt", { text: "Semaine allégée" }) : null,
       plan.deloadFrom ? h("dd", { text: "À partir du " + frDate(plan.deloadFrom) + ", une série de moins partout" }) : null
     ]),
@@ -378,7 +425,7 @@ function scoreSection(p, st) {
 function sendTest(p) {
   const file = { type: "nafuu-test", v: 1, issuedAt: new Date().toISOString(), message: (p.testMessage || "").slice(0, 1000),
     coach: { name: S.coach.name, phone: S.coach.phone }, pax: { id: p.id, name: p.name } };
-  p.testSentAt = file.issuedAt; save();
+  attendre("test", { id: p.id });
   sendLink(file, "Ton test de départ est prêt. Appuie sur le lien pour l'ouvrir dans Nafuu Health :", p.phone,
     "test-" + p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".json");
   render();
@@ -399,11 +446,12 @@ VIEWS.draft = function (params) {
     suite && D.changes.length ? h("ul", { class: "list" }, D.changes.map(c => h("li", null, [h("strong", { text: "Séance " + c.num + " " + c.lieu + " : " }), c.text + ". ", h("span", { class: "hint", text: c.reason })]))) : null,
     (() => { const lib = Object.values(exs), df = p.programSentAt || p.sessions.length ? diffProgrammes({ sessions: chezLui(p), exercises: lib }, { sessions: D.program.sessions, exercises: lib }) : [];
       return df.length ? h("section", null, [h("h2", { text: "Ce qui change dans son app" }), h("p", { class: "hint", text: "Tout ce que tu as validé et qu'il n'a pas encore reçu." }), h("ul", { class: "list" }, df.map(c => h("li", null, [h("strong", { text: "Séance " + c.num + " " + c.lieu + " : " }), c.texte])))]) : null; })(),
+    dureeCycle(D.program, () => { redire(D); save(); render(); }),
     h("button", { class: "btn ghost", text: "Retoucher avant d'envoyer", onclick: () => { p.program = JSON.parse(JSON.stringify(D.program)); p.draft = null; p.programDirty = true; if (D.kind !== "suite") p.newCycle = true; (D.keys || []).forEach(k => { const pr = p.proposals.find(x => x.key === k); if (pr) pr.status = "accepted"; p.decided.push(k); }); p.proposals = (p.proposals || []).filter(x => x.status !== "pending"); save(); stack.pop(); go("programEdit", { id: p.id }); } }),
     h("h2", { text: "Le programme complet" })
   ].concat(groups), { foot: [
     h("button", { class: "btn ghost", text: "Ignorer", onclick: () => confirmSheet("Ignorer cette proposition ?", "Le programme actuel reste tel quel.", "Ignorer", () => { if (p.draft.kind) p.suiteIgnoredAt = new Date().toISOString(); p.draft = null; save(); back(); }) }),
-    h("button", { class: "btn primary", text: GH.pret() && p.cleEnvoyee ? "Valider et envoyer" : "Valider et envoyer sur WhatsApp", onclick: () => {
+    h("button", { class: "btn primary", text: GH.pret() && p.cleEnvoyee ? "Envoyer" : "Envoyer sur WhatsApp", onclick: () => {
       p.program = JSON.parse(JSON.stringify(D.program)); p.draft = null; p.programDirty = true;
       if (D.kind !== "suite") p.newCycle = true;
       if (suite) { (D.keys || []).forEach(k => { const pr = p.proposals.find(x => x.key === k); if (pr) pr.status = "accepted"; p.decided.push(k); }); }
@@ -450,15 +498,16 @@ function proposalCard(p, pr) {
   const u = ex.unit === "s" ? " s" : ex.unit === "m" ? " m" : "";
   const what = pr.kind === "target" ? pr.from.sets + " × " + pr.from.target + u + "  devient  " + pr.to.sets + " × " + pr.to.target + u
     : (pr.kind === "harder" ? "Version plus difficile : " : "Version plus facile : ") + pr.newName + ", " + pr.to.sets + " × " + pr.to.target + u;
-  let custom = null;
+  let custom = null; const autre = input("number", "", v => { custom = v.trim() ? num(v.replace(",", ".")) : null; });
   return h("div", { class: "proposal" }, [
     h("p", { class: "p-title", text: pr.exName }), h("p", { class: "hint", text: "Séance " + pr.num + ", " + pr.lieu }),
     h("p", { text: what }),
     h("p", { class: "hint", text: pr.reason }),
-    field("Autre valeur (facultatif)", input("number", "", v => { custom = num(v); })),
+    field("Autre valeur (facultatif)", autre),
     h("div", { class: "row" }, [
       h("button", { class: "btn ghost", text: "Refuser", onclick: () => { pr.status = "refused"; p.decided.push(pr.key); save(); render(); } }),
       h("button", { class: "btn primary", text: "Valider", onclick: () => {
+        if (autre.value.trim() && (custom === null || custom < 1 || custom > 10000)) return manque(autre, "Écris un nombre, ou laisse vide.");
         applyProposal(p, pr, custom !== null ? { sets: pr.to.sets, target: custom } : null);
         pr.status = "accepted"; p.decided.push(pr.key); save(); render();
       } })
@@ -523,15 +572,15 @@ VIEWS.programEdit = function (params) {
       return h("li", { class: "item" }, [
         h("button", { class: "ex", onclick: () => go("exercice", { id: it.exId }) }, [vignette(animDe(it.exId, ex.name)), h("span", { class: "ex-t" }, [h("strong", { text: ex.name }), h("span", { text: ex.side ? "par côté" : (ex.muscles || "").split(",")[0] })])]),
         h("div", { class: "i-row" }, [
-          h("span", { class: "hint", text: "Séries" }), stepper(it.sets, 1, 1, v => { it.sets = v; dirty(); }),
-          h("span", { class: "hint", text: ex.unit === "s" ? "Secondes" : ex.unit === "m" ? "Mètres" : "Rép." }), stepper(it.target, ex.unit === "m" ? 50 : ex.unit === "s" ? 5 : 1, 0, v => { it.target = v; dirty(); })
+          h("span", { class: "hint", text: "Séries" }), stepper(it.sets, 1, 1, v => { it.sets = Math.round(v); dirty(); }, 20),
+          h("span", { class: "hint", text: ex.unit === "s" ? "Secondes" : ex.unit === "m" ? "Mètres" : "Rép." }), stepper(it.target, ex.unit === "m" ? 50 : ex.unit === "s" ? 5 : 1, 1, v => { it.target = Math.round(v); dirty(); }, ex.unit === "m" ? 42195 : ex.unit === "s" ? 600 : 200)
         ]),
         field("Consigne", input("text", it.note, v => { it.note = v.slice(0, 300); dirty(); })),
         ex.unit === "reps" ? h("label", { class: "check" }, [h("input", { type: "checkbox", checked: !!it.etalon, onchange: e => { it.etalon = e.target.checked; dirty(); } }), h("span", { text: "Dernière série étalon : il va jusqu'à une répétition de sa limite" })]) : null,
         h("div", { class: "row small" }, [
           h("button", { class: "btn ghost", "aria-label": "Monter", text: "Monter", disabled: i === 0, onclick: () => { s.items.splice(i - 1, 0, s.items.splice(i, 1)[0]); dirty(); render(); } }),
           h("button", { class: "btn ghost", "aria-label": "Descendre", text: "Descendre", disabled: i === s.items.length - 1, onclick: () => { s.items.splice(i + 1, 0, s.items.splice(i, 1)[0]); dirty(); render(); } }),
-          h("button", { class: "btn ghost danger", text: "Retirer", onclick: () => { s.items.splice(i, 1); dirty(); render(); } })
+          h("button", { class: "btn ghost danger", text: "Retirer", onclick: () => { const [x] = s.items.splice(i, 1); dirty(); render(); toast(ex.name + " retiré.", ["Annuler", () => { s.items.splice(i, 0, x); dirty(); render(); }]); } })
         ]),
         h("div", { class: "row small" }, [
           h("button", { class: "btn ghost", text: "Plus facile", onclick: () => { const e = ladderStep(it.exId, -1, s.lieu, exMapAll()); if (!e) return toast("Pas de version plus facile."); it.exId = e.id; if (e.unit !== ex.unit) it.target = e.unit === "s" ? 20 : 8; dirty(); render(); } }),
@@ -546,7 +595,7 @@ VIEWS.programEdit = function (params) {
   P.sessions.filter(s => s.lieu === (P.sessions.some(x => x.lieu === "salle") ? "salle" : "maison")).forEach(s => { const c = chargeMuscles(s.items, exs, i => i.sets); Object.keys(c).forEach(k => { ch[k] = (ch[k] || 0) + c[k]; }); });
   return screen("Programme de " + p.name, "Touche un exercice pour voir le geste", [
     h("section", { class: "duo" }, [corpsCharge("prog-" + p.id, ch), h("div", null, [h("h2", { text: "Ce que travaille une semaine" }), equilibre(ch)])]),
-    field("Durée du cycle (semaines)", stepper(P.cycleWeeks, 1, 1, v => { P.cycleWeeks = v; dirty(); })),
+    dureeCycle(P, () => { dirty(); render(); }),
     field("Échauffement (une étape par ligne)", area(P.warmup.join("\n"), v => { P.warmup = v.split("\n").map(x => x.trim()).filter(Boolean).slice(0, 30); dirty(); }, 6))
   ].concat(groups).concat([
     h("button", { class: "btn ghost", text: "Ajouter une séance", onclick: () => {
@@ -593,20 +642,23 @@ VIEWS.exerciseEdit = function (params) {
     field("Version plus facile", input("text", e.easier, v => { e.easier = v.slice(0, 160); })),
     field("Plafond (0 si aucun)", input("number", e.plafond || 0, v => { e.plafond = num(v) || 0; }))
   ], { scene: animDe(e.id, e.name) ? scene("lib-" + e.id, animDe(e.id, e.name), { classe: "basse", attaches: true }) : null, foot: [h("button", { class: "btn primary big", text: "Enregistrer", onclick: () => {
-    if (!e.name.trim()) return toast("Indique un nom.");
+    if (!e.name.trim()) return toast("Écris un nom.");
+    if (!musclesDe(e).length && e.muscles.trim()) toast("Muscles non reconnus : écris par exemple « Grand dorsal, biceps ».");
     if (existing) Object.assign(existing, e); else S.coach.exercises.push(e);
     save(); toast("Exercice enregistré."); back();
   } })] });
 };
 
 VIEWS.coachAddPax = function () {
-  let name = "", phone = "";
+  let name = "", phone = ""; const nomI = input("text", "", v => { name = v; }, { autocomplete: "off" }), tel = champTel("Son WhatsApp", "", d => { phone = d; }, "Pour lui envoyer l'invitation et ses programmes.");
   return screen("Nouveau pax", null, [
-    field("Prénom et nom", input("text", "", v => { name = v; })),
-    field("Son WhatsApp", input("tel", "", v => { let d = v.replace(/[^\d+]/g, ""); if (d.startsWith("0")) d = "33" + d.slice(1); phone = d.replace(/\D/g, "").slice(0, 15); }, { inputmode: "tel", placeholder: "+33 6 12 34 56 78" }), "Pour lui envoyer l'invitation et ses programmes."),
-    h("p", { class: "hint", text: "Le pax reçoit le programme type (maison et salle). Tu peux le modifier avant de l'envoyer." })
-  ], { foot: [h("button", { class: "btn primary big", text: "Ajouter", onclick: () => {
-    if (!name.trim()) return toast("Indique un nom.");
+    field("Prénom et nom", nomI), tel,
+    h("p", { class: "hint", text: "Il part du programme type, maison et salle. Son test l'adapte ensuite, et rien ne part sans toi." })
+  ], { foot: [h("button", { class: "btn primary big", text: "Ajouter", onclick: function ajouter(e, sur) {
+    if (!name.trim()) return manque(nomI, "Écris son nom.");
+    if (phone && !numeroOk(phone)) return manque(tel.querySelector("input"), "Ce numéro est incomplet.");
+    const deja = S.coach.pax.find(x => plat(x.name) === plat(name.trim()) || (phone && x.phone === phone));
+    if (deja && !sur) return confirmSheet("Tu as déjà " + deja.name, phone && deja.phone === phone ? "Ce numéro est déjà le sien." : "Un pax porte déjà ce nom.", "Ajouter quand même", () => ajouter(null, true));
     const p = newCoachPax(name.trim().slice(0, 80)); p.phone = phone; S.coach.pax.push(p); save(); go("coachPax", { id: p.id }, true);
   } })] });
 };

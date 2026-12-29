@@ -1,6 +1,6 @@
 "use strict";
 /* Service worker : l'app marche sans réseau, et reçoit les fichiers partagés depuis WhatsApp (Android). */
-const VERSION = "nafuu-health-v21";
+const VERSION = "nafuu-health-v22";
 const SHELL = [
   "./", "./index.html", "./coach.html", "./app.css", "./coach.css", "./data.js", "./smart.js", "./variants.js", "./codec.js", "./figure.js", "./poses.js", "./anatomie.js",
   "./noyau.js", "./moteur.js", "./boite.js", "./pax.js", "./coach.js", "./github.js", "./demarre.js", "./corps.bin", "./manifest.webmanifest",
