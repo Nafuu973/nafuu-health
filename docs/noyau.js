@@ -221,6 +221,7 @@ function confirmerEnEcrivant(titre, texte, mot, libelle, onOk) {
   const w = sheet(titre, [h("p", { text: texte }), field("Écris « " + mot + " » pour confirmer", input("text", "", v => { b.disabled = plat1(v) !== plat1(mot); }, { autocomplete: "off", autocapitalize: "off" }))], [h("button", { class: "btn ghost", text: "Annuler", onclick: () => w.remove() }), b]);
 }
 function confirmSheet(title, body, okLabel, onOk, danger) {
+  document.querySelectorAll(".toast").forEach(x => x.remove());
   const wrap = h("div", { class: "sheet-wrap", onclick: (e) => { if (e.target === wrap) wrap.remove(); } }, [
     h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title }, [
       h("h2", { text: title }),
@@ -288,6 +289,7 @@ function batons(total, faits, groupe, o) {
   return h("div", { class: "batons" + (o.classe ? " " + o.classe : ""), role: "img", "aria-label": o.label || (faits + " sur " + total) }, svg("svg", { viewBox: "0 0 " + W.toFixed(0) + " " + HT, preserveAspectRatio: "xMinYMid meet" }, kids));
 }
 function sheet(titre, kids, pied) {
+  document.querySelectorAll(".toast").forEach(x => x.remove()); // rien ne doit cacher les boutons
   const wrap = h("div", { class: "sheet-wrap", onclick: e => { if (e.target === wrap) wrap.remove(); } }, [h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": titre }, [h("h2", { text: titre })].concat(kids, pied ? [h("div", { class: "row" }, pied)] : []))]);
   document.body.append(wrap); return wrap;
 }
