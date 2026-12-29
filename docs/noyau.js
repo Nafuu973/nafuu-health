@@ -2,7 +2,7 @@
 /* Base commune : données sur l'appareil, navigation, composants, liens d'échange. */
 
 const KEY = "nafuu_health_v1";
-const CONSENT_VERSION = "1";
+const CONSENT_VERSION = "2"; // 2 : coffre du coach et envoi direct par GitHub
 const MAX_IMPORT = 2 * 1024 * 1024;
 const root = document.getElementById("app");
 
@@ -116,6 +116,7 @@ function home() {
   if (S.role !== "pax") return go("welcome");
   const P = S.pax;
   if (!P.consent) return go(P.invited ? "invited" : "paxConsent");
+  if (P.consent.version !== CONSENT_VERSION && !P.current) return go("paxConsent"); // le texte a changé : on redemande
   if (P.coach && P.coach.phone && !P.announcedAt && !P.announceSkipped) return go("announce");
   go("paxHome");
 }

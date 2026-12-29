@@ -56,7 +56,8 @@ VIEWS.paxConsent = function () {
       h("span", { text: "Je suis son parent et j'accepte qu'il ou elle utilise l'app." })])
   ]);
   const birth = input("date", d.birth, v => { d.birth = v; const a = ageFrom(v); parentBox.classList.toggle("hidden", !(a !== null && a < 18)); });
-  return screen("Avant de commencer", null, [
+  const deja = !!P.consent;
+  return screen(deja ? "Ce qui change pour tes données" : "Avant de commencer", deja ? "Relis et donne ton accord pour continuer. Tes séances sont toujours là." : null, [
     field("Ton prénom", input("text", d.firstName, v => { d.firstName = v; }, { autocomplete: "given-name" })),
     field("Ta date de naissance", birth),
     parentBox,
@@ -76,7 +77,7 @@ VIEWS.paxConsent = function () {
     h("label", { class: "check" }, [h("input", { type: "checkbox", onchange: e => { d.health = e.target.checked; } }),
       h("span", { text: "J'accepte que l'app enregistre des données sur ma santé (douleurs, blessures, mesures, pouls), et que je puisse les envoyer à mon coach." })]),
     h("p", { class: "hint", text: "Sans cette deuxième case, l'app ne peut pas suivre tes séances ni ton test : elles contiennent ces informations." })
-  ], { foot: [h("button", { class: "btn primary big", text: "Commencer", onclick: () => {
+  ], { foot: [h("button", { class: "btn primary big", text: deja ? "Continuer" : "Commencer", onclick: () => {
     if (!d.firstName.trim()) return toast("Indique ton prénom.");
     const a = ageFrom(d.birth);
     if (a === null || a < 5 || a > 110) return toast("Indique ta date de naissance.");
