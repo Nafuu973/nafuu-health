@@ -1,37 +1,35 @@
 # Politique de sécurité
 
-## Périmètre
-
-Nafuu Health est une application de suivi sportif coach / pax. Elle n'a ni serveur, ni base de données en ligne,
-ni compte utilisateur, ni cookie, ni mesure d'audience. Les données (séances, tests, douleurs, mesures) restent
-sur le téléphone de chaque utilisateur. Les échanges coach / pax passent par des fichiers que l'utilisateur
-choisit lui-même d'envoyer (WhatsApp).
-
 ## Signaler une vulnérabilité
 
-Utiliser le signalement privé de GitHub : onglet **Security** → **Report a vulnerability**.
-Ne pas ouvrir de ticket public pour une faille.
+Utiliser le signalement privé de GitHub : onglet **Security** → **Report a vulnerability**. Ne pas ouvrir de ticket public pour une faille.
 
-Sont notamment pertinents : fuite de données de santé, injection de contenu (XSS) via un fichier importé,
-contournement de la CSP, action GitHub compromise, reprise de domaine.
+## Où sont les données
+
+- **Pax** : sur son téléphone. Rien ne part tout seul. Il envoie ses rapports à son coach par WhatsApp.
+- **Coach** : sur ses appareils. S'il active le coffre, une copie chiffrée va dans son dépôt privé `nafuu-health-coffre`.
+- **Programme** : il peut passer par le dépôt public `nafuu-health-relais`, chiffré avec une clé propre à chaque pax.
+
+## Chiffrement
+
+- Coffre : AES-256-GCM, clé dérivée de la phrase secrète par PBKDF2-SHA256 (600 000 tours, sel aléatoire). La clé gardée sur l'appareil n'est pas extractible.
+- Boîtes : AES-256-GCM, clé aléatoire de 256 bits par pax, transmise dans le lien WhatsApp, jamais sur GitHub. L'identifiant de la boîte est aléatoire et lié au contenu. La taille est arrondie pour ne rien révéler.
+- Un programme plus ancien que celui déjà reçu est ignoré.
 
 ## Mesures en place
 
-- CSP stricte par balise meta : aucun script ni style inline, aucun hôte externe, aucun appel réseau depuis l'app.
-- Tout le contenu affiché passe par `textContent` : un fichier importé ne peut pas injecter de HTML.
-- Fichiers importés : taille limitée à 2 Mo, champs filtrés et tronqués, clés `__proto__` / `constructor` refusées.
-- APK : pages servies depuis l'APK, accès aux fichiers coupé, navigation externe bloquée, pont JavaScript limité à
-  4 fonctions, sauvegarde automatique Android désactivée.
-- `tools/check.py` bloque la publication en cas d'écart (voir README).
+- CSP stricte par page : aucun script ni style inline. La page des pax ne peut joindre que `raw.githubusercontent.com`, celle du coach que `api.github.com`.
+- Tout contenu affiché passe par `textContent`. Fichiers, liens et boîtes : taille limitée, champs filtrés un par un, clés `__proto__` / `constructor` refusées.
+- Le jeton GitHub est refusé s'il n'est pas *fine-grained*. Il est stocké chiffré, hors des sauvegardes.
+- Le coffre refuse de s'ouvrir si son dépôt n'est pas privé.
+- `tools/check.py` bloque la publication en cas d'écart.
 
 ## Limites connues
 
-- **Domaine partagé** : `nafuu973.github.io` héberge aussi le site photo. Deux pages du même domaine partagent le même
-  stockage navigateur. Le site photo ne lit pas ce stockage, mais une faille sur l'un exposerait l'autre.
-  Solution : un domaine ou sous-domaine dédié à l'app (par exemple `app.` sur le futur nom de domaine).
-- **Données non chiffrées sur le téléphone** : elles sont protégées par le verrouillage du téléphone, pas par l'app.
-  Un téléphone sans code de verrouillage expose les données.
+- **Domaine partagé** : `nafuu973.github.io` héberge aussi le site photo et Brodapix. Ils partagent le même stockage navigateur : une faille sur l'un exposerait les données de l'app sur le même appareil. Solution : un domaine dédié à l'app.
+- **Données en clair sur l'appareil** : protégées par le verrouillage du téléphone ou de l'iPad, pas par l'app.
+- **Historique du relais** : supprimer un pax retire sa boîte, mais ses anciennes versions chiffrées restent dans l'historique git, illisibles sans sa clé. Pour les effacer vraiment, supprimer et recréer le dépôt relais.
+- **GitHub est aux États-Unis** : il héberge des données de santé chiffrées qu'il ne peut pas lire. Les pax en sont informés avant de commencer.
+- **Phrase secrète perdue** : le coffre est définitivement illisible.
+- **Lien d'invitation** : il contient la clé de la boîte. Ne pas le transférer.
 - **CSP par balise meta** : GitHub Pages ne permet pas d'en-têtes HTTP, donc `frame-ancestors` est ignoré.
-  Une page tierce peut afficher l'app dans un cadre, mais n'accède pas à ses données (stockage cloisonné).
-- **Fichiers échangés** : un programme ou un rapport envoyé sur WhatsApp sort de l'app. Il contient des données
-  de santé : ne pas le transférer à d'autres personnes, le supprimer de la conversation si besoin.

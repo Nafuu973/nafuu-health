@@ -6,7 +6,8 @@ Code de sortie 0 si tout est conforme, 1 sinon. Exécuté automatiquement par Gi
 Vérifie :
 - docs/ : CSP stricte (rien d'inline, aucun hôte externe), références locales valides, aucune ressource externe,
   aucun fichier sensible ou trop lourd, liste hors connexion du service worker complète ;
-- code JavaScript : pas d'injection HTML (innerHTML, eval...), pas d'appel réseau, seuls liens externes : wa.me et l'adresse de l'app ;
+- code JavaScript : pas d'injection HTML (innerHTML, eval...), appels réseau et adresses externes limités à une liste par fichier ;
+- règles de l'app (tools/tests.js) : progression, codage des liens, une animation correcte pour chaque exercice ;
 - dépôt : aucune clé de signature, mot de passe, APK ou fichier de pax versionné ;
 - .github/workflows/ : actions épinglées par SHA, permissions déclarées, pas de pull_request_target,
   pas d'injection via le contexte github.event, identifiants de checkout non conservés.
@@ -24,8 +25,18 @@ SENSIBLE = re.compile(r"(\.env|\.pdf$|\.key$|\.pem$|\.jks$|\.keystore$|\.apk$|\.
 POIDS_MAX = 1_500_000
 CSP_ATTENDUE = {
     "default-src": "'none'", "script-src": "'self'", "style-src": "'self'", "font-src": "'self'", "img-src": "'self'",
-    "manifest-src": "'self'", "worker-src": "'self'", "connect-src": "'none'", "base-uri": "'none'",
+    "manifest-src": "'self'", "worker-src": "'self'", "base-uri": "'none'",
     "form-action": "'none'", "object-src": "'none'",
+}
+# Chaque page ne peut joindre que ce dont elle a besoin : le pax relève sa boîte, le coach écrit dans ses deux dépôts.
+RESEAU = {"index.html": "'self' https://raw.githubusercontent.com", "coach.html": "'self' https://api.github.com"}
+# Seuls fichiers autorisés à faire un appel réseau, et vers où.
+APPELS = {"figure.js": {'fetch("corps.bin")'}, "boite.js": {"fetch(adresseBoite("}, "github.js": {"fetch(API + chemin"}, "sw.js": None}
+ADRESSES = {
+    "noyau.js": ("http://www.w3.org/2000/svg", "https://wa.me/", "https://nafuu973.github.io/nafuu-health/"),
+    "boite.js": ("https://raw.githubusercontent.com/",),
+    "github.js": ("https://api.github.com",),
+    "coach.js": ("https://github.com/new?owner=", "https://github.com/settings/personal-access-tokens/new?name="),
 }
 JS_INTERDIT = [
     (r"\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML", "injection HTML possible"),
@@ -87,7 +98,9 @@ for page in sorted(DOCS.rglob("*.html")):
         for k, v in CSP_ATTENDUE.items():
             if regles.get(k) != v:
                 err(f"{page.relative_to(DOCS)}: CSP {k} doit valoir {v} (trouvé : {regles.get(k)})")
-        if re.search(r"unsafe-|https?:|\*", m.group(1)):
+        if regles.get("connect-src") != RESEAU.get(page.name):
+            err(f"{page.relative_to(DOCS)}: CSP connect-src doit valoir {RESEAU.get(page.name)}")
+        if re.search(r"unsafe-|https?:|\*", m.group(1).replace(RESEAU.get(page.name, "-"), "")):
             err(f"{page.relative_to(DOCS)}: CSP assouplie (unsafe-, hôte ou *)")
     Page(page).feed(texte)
 
@@ -107,10 +120,12 @@ for js in sorted(DOCS.rglob("*.js")):
         if re.search(motif, t):
             err(f"{nom}: {raison} ({motif})")
     for url in re.findall(r"https?://[^\s\"'`)]+", t):
-        if not (url.startswith("https://wa.me/") or url == "https://nafuu973.github.io/nafuu-health/"):
+        if not url.startswith(ADRESSES.get(js.name, ("\0",))):
             err(f"{nom}: adresse externe non prévue : {url}")
-    if js.name != "sw.js" and re.search(r"\bfetch\s*\(", t):
-        err(f"{nom}: appel réseau fetch() interdit hors du service worker")
+    for m in re.finditer(r"\bfetch\s*\(", t):
+        permis = APPELS.get(js.name, set())
+        if permis is not None and not any(t.startswith(p, m.start()) for p in permis):
+            err(f"{nom}: appel réseau non prévu : {t[m.start():m.start() + 60]!r}")
 
 # --- service worker : liste hors connexion complète ----------------------------------------
 sw = lire(DOCS / "sw.js")
@@ -124,7 +139,7 @@ else:
             err(f"sw.js: fichier hors connexion absent : {d}")
     for f in DOCS.rglob("*"):
         rel = "./" + f.relative_to(DOCS).as_posix()
-        if f.is_file() and f.suffix in (".html", ".css", ".js", ".ttf", ".png", ".webmanifest") and f.name != "sw.js" and rel not in declares:
+        if f.is_file() and f.suffix in (".html", ".css", ".js", ".woff2", ".png", ".bin", ".webmanifest") and f.name != "sw.js" and rel not in declares:
             err(f"sw.js: {rel} manque dans SHELL (l'app ne marcherait pas hors connexion)")
 if not re.search(r'const VERSION = "nafuu-health-v\d+"', sw):
     err("sw.js: VERSION absente ou mal formée")
@@ -163,6 +178,14 @@ for wf in sorted((RACINE / ".github" / "workflows").glob("*.y*ml")):
         err(f"{nom}: injection possible via le contexte github.event / head_ref")
     if t.count("actions/checkout") != t.count("persist-credentials: false"):
         err(f"{nom}: chaque checkout doit avoir persist-credentials: false")
+
+# --- règles de l'app : moteur, codage des liens, animations -----------------------------------
+try:
+    r = subprocess.run(["node", str(RACINE / "tools" / "tests.js")], capture_output=True, text=True, timeout=120)
+    if r.returncode:
+        err("tools/tests.js : " + (r.stdout + r.stderr).strip()[-1500:])
+except FileNotFoundError:
+    print("(node absent : tests des règles non lancés)")
 
 if erreurs:
     print("\n".join("ERREUR " + e for e in erreurs))

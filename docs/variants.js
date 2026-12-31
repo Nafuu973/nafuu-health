@@ -149,13 +149,18 @@ function itemHistory(p, s, exId) {
 }
 function startTarget(e, fallback) { return e.unit === "s" ? 20 : e.unit === "m" ? fallback + 100 : 6; }
 
+function phraseCycle(P) {
+  const n = Math.max(1, new Set(P.sessions.map(s => s.num)).size);
+  return P.parSeances ? "Nouveau cycle de " + n * P.cycleWeeks + " séances, sans date de fin." + (P.deload ? " Les " + n + " dernières sont allégées automatiquement : une série de moins par exercice." : "")
+    : "Nouveau cycle de " + P.cycleWeeks + " semaines." + (P.deload ? " La dernière semaine est allégée automatiquement : une série de moins par exercice." : "");
+}
 function buildNextCycle(p) {
   const lib = exMapAll(), prog = JSON.parse(JSON.stringify(p.program)), st = paxStatus(p);
   const why = [], changes = [];
   const hurt = new Set(), hurtZones = new Set();
   (p.pains || []).filter(x => daysSince(x.date) !== null && daysSince(x.date) <= 21).forEach(x => { (PAIN_PATTERNS[x.zone] || []).forEach(k => hurt.add(k)); hurtZones.add(x.zone.toLowerCase()); });
   const lowAdh = st.expected14 >= 3 && st.last14 < st.expected14 / 2;
-  const prof = paxProfile(p);
+  const prof = paxProfile(p), flou = new Set((typeof doutes === "function" ? doutes(p) : []).filter(d => daysSince(d.date) <= 21).map(d => d.exId));
   const name = id => (lib[id] ? lib[id].name : id);
   const label = it => name(it.exId) + " " + it.sets + " × " + it.target;
 
@@ -173,6 +178,7 @@ function buildNextCycle(p) {
         it.note = "Adapté à ta gêne : arrête si ça fait mal";
         return push("Gêne signalée (" + Array.from(hurtZones).join(", ") + ") sur ce type de mouvement : version plus facile ou une série de moins.");
       }
+      if (flou.has(it.exId)) return; // il a écrit qu'il n'est pas sûr du geste : on ne touche à rien
       const hist = itemHistory(p, s, it.exId);
       if (!hist.length) return;
       const last = hist[hist.length - 1], prev = hist[hist.length - 2];
@@ -205,7 +211,7 @@ function buildNextCycle(p) {
 
   prog.deload = true;
   prog.cycleWeeks = prog.cycleWeeks || 4;
-  why.push("Nouveau cycle de " + prog.cycleWeeks + " semaines. La dernière semaine est allégée automatiquement : une série de moins par exercice.");
+  why.push(phraseCycle(prog));
   why.push("Les deux premiers exercices de chaque séance gardent leur variante tant qu'il progresse ; les suivants changent de variante pour la variété.");
   if (hurtZones.size) why.push("Gêne récente : " + Array.from(hurtZones).join(", ") + ". Les mouvements concernés sont adaptés. Parle-lui-en avant d'envoyer.");
   if (lowAdh) why.push("Régularité faible (" + st.last14 + " séances en 14 jours) : pas de montée de niveau ce cycle.");
@@ -213,8 +219,9 @@ function buildNextCycle(p) {
   const pullN = prog.sessions.reduce((a, s) => a + s.items.filter(i => { const L = ladderOf(i.exId); return L && ["traction", "tirage", "tirageMaison"].includes(L.key) || i.exId === "tractions-omo" || i.exId === "ytw"; }).length, 0);
   if (pullN < pushN) why.push("Équilibre : " + pushN + " exercices de poussée pour " + pullN + " de tirage. Pense à ajouter un tirage pour protéger ses épaules.");
   const lastTest = p.tests.length ? p.tests[p.tests.length - 1].date : null;
-  if (!lastTest || ((p.cycleStartAt || p.programSentAt) && lastTest < (p.cycleStartAt || p.programSentAt))) why.push("Envoie-lui aussi le test de départ : ses résultats affineront le cycle d'après.");
-  why.unshift(changes.length + " changement" + (changes.length > 1 ? "s" : "") + " d'après son historique (" + p.sessions.length + " séances).");
+  if (!lastTest || ((p.cycleStartAt || p.programSentAt) && lastTest < (p.cycleStartAt || p.programSentAt))) why.push("Redemande-lui le test pendant ce cycle : ses résultats affineront le suivant.");
+  if (changes.length) why.unshift(changes.length + " changement" + (changes.length > 1 ? "s" : "") + " d'après son historique (" + p.sessions.length + " séances).");
+  if (flou.size) why.push("Pas de progression sur " + Array.from(flou).filter(Boolean).map(id => name(id).toLowerCase()).join(", ") + " : il a écrit qu'il n'est pas sûr du geste.");
   const keys = (p.proposals || []).filter(x => x.status === "pending").map(x => x.key);
   adaptProgram(prog, prof, why, false);
   return { kind: "cycle", program: prog, reasons: why, changes: changes, keys: keys, createdAt: new Date().toISOString(), forName: p.name };
