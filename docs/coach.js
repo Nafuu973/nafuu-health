@@ -144,19 +144,19 @@ function fichierProgramme(p) {
 function marquerEnvoye(p, e) { p.envoye = e.sessions; p.programSentAt = e.issuedAt; p.cycleStartAt = e.cycleStart; p.newCycle = false; p.maj = e.issuedAt; p.messageDraft = "";
   p.programDirty = JSON.stringify(p.program.sessions) !== JSON.stringify(e.sessions); if (e.cle) p.cleEnvoyee = true; save(); }
 /* Un cycle se compte en semaines, ou en séances pour ceux qui ont des horaires irréguliers. */
-const tourDe = P => Math.max(1, new Set(P.sessions.map(s => s.num)).size);
 function compterEnSeances(P, oui) {
   if (!!P.parSeances === oui) return; const n = tourDe(P), r = P.perWeek || n;
-  if (oui) P.cycleWeeks = Math.max(1, Math.round(r * (P.cycleWeeks || 4) / n)); else P.cycleWeeks = Math.max(1, Math.ceil(n * P.cycleWeeks / r));
+  if (oui) P.cycleWeeks = Math.max(1, Math.round(r * (P.cycleWeeks || SEMAINES) / n)); else P.cycleWeeks = Math.max(1, Math.ceil(n * P.cycleWeeks / r));
   P.parSeances = oui;
 }
 const redire = D => { D.reasons = D.reasons.map(r => (r.startsWith("Nouveau cycle de ") ? phraseCycle(D.program) : r)); };
 function dureeCycle(P, maj) {
-  const n = tourDe(P), r = P.perWeek || n, w = P.cycleWeeks || 4, total = P.parSeances ? n * w : r * w, sem = Math.round(total / r);
+  const n = tourDe(P), r = P.perWeek || n, w = P.cycleWeeks || SEMAINES, total = P.parSeances ? n * w : r * w, sem = Math.round(total / r);
   return h("section", null, [h("h2", { text: "Son cycle" }), segment([[false, "En semaines"], [true, "En séances"]], !!P.parSeances, v => { compterEnSeances(P, v); maj(); }, "Compter le cycle"),
-    h("div", { class: "i-row cycle" }, [h("span", { class: "hint", text: P.parSeances ? (n > 1 ? "Tours des " + n + " séances" : "Séances") : "Semaines" }), stepper(w, 1, 1, v => { P.cycleWeeks = Math.round(v); maj(); }, 26),
-      h("span", { class: "hint", text: "Par semaine" }), stepper(r, 1, 1, v => { P.perWeek = Math.round(v); maj(); }, 7)]),
-    h("p", { class: "hint", text: P.parSeances ? total + " séances à finir, peu importe le temps : environ " + sem + " semaine" + (sem > 1 ? "s" : "") + " à ce rythme. Jamais « en retard »." + (P.deload ? " Les " + n + " dernières sont allégées." : "") : total + " séances. Le cycle s'arrête à la date prévue, même s'il en reste." })]);
+    h("div", { class: "i-row cycle" }, [h("span", { class: "hint", text: P.parSeances ? (n > 1 ? "Tours des " + n + " séances" : "Séances") : "Semaines" }), stepper(w, 1, 1, v => { P.cycleWeeks = Math.round(v); P.dureeFixe = true; maj(); }, 26),
+      h("span", { class: "hint", text: "Par semaine" }), stepper(r, 1, 1, v => { const auto = P.cycleWeeks === dureeAuto(P); P.perWeek = Math.round(v); if (auto) dureeDefaut(P); maj(); }, 7)]),
+    h("p", { class: "hint", text: P.parSeances ? total + " séances à finir, peu importe le temps : environ " + sem + " semaine" + (sem > 1 ? "s" : "") + " à ce rythme. Jamais « en retard »." : total + " séances. Le cycle s'arrête à la date prévue, même s'il en reste." }),
+    h("label", { class: "check" }, [h("input", { type: "checkbox", checked: !!P.deload, onchange: e => { P.deload = e.target.checked; maj(); } }), h("span", { text: "Fin allégée : une série de moins par exercice " + (!P.parSeances ? "la dernière semaine" : n > 1 ? "aux " + n + " dernières séances" : "à la dernière séance") })])]);
 }
 /* Ce qui ferait un programme bancal dans l'app du pax */
 function soucisProgramme(p) {
@@ -316,7 +316,7 @@ VIEWS.coachSettings = function () {
 
 /* ---------- Mise en route ---------- */
 
-const MOTEUR = 4;
+const MOTEUR = 5;
 function preparerCoach() {
   apresSauvegarde = () => GH.planifier();
   document.addEventListener("visibilitychange", () => { if (GH.pret()) GH.synchroniser().catch(() => {}); });
@@ -324,7 +324,13 @@ function preparerCoach() {
   const mig = migrateCoachLibrary();
   // Nouvelle règle : on relit une fois les séances déjà reçues, et on refait les propositions en attente.
   if (S.coach.engine !== MOTEUR) {
-    S.coach.pax.forEach(p => { try { computeProposals(p); const st = paxStatus(p); if (p.draft && p.draft.kind) p.draft = null; if (!p.draft && p.programSentAt && p.sessions.length) p.draft = st.cycleOver ? buildNextCycle(p) : buildNextProgram(p); } catch (e) { /* pax ignoré */ } });
+    S.coach.pax.forEach(p => { try {
+      // Avant la version 5, chaque cycle faisait 4 ou 6 semaines avec une fin allégée. Ce qui n'est pas encore parti passe aux nouvelles règles.
+      if (!(S.coach.engine >= 5) && (p.newCycle || !p.programSentAt)) { p.program.deload = false; if (!p.programSentAt && [4, 6].includes(p.program.cycleWeeks) && !p.program.parSeances) dureeDefaut(p.program); }
+      computeProposals(p); if (!p.draft) return;
+      const lt = p.tests.find(t => t.id === p.draft.testId);
+      p.draft = p.draft.kind ? (paxStatus(p).cycleOver || p.draft.kind === "cycle" ? buildNextCycle(p) : buildNextProgram(p)) : lt ? buildProgramFromTest(lt, p.name, p) : p.draft;
+    } catch (e) { /* pax ignoré */ } });
     S.coach.engine = MOTEUR; save();
   } else if (mig) save();
   GH.reprendre().then(ok => { if (ok) GH.synchroniser().catch(() => {}); render(); });
