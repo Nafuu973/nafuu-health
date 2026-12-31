@@ -199,13 +199,13 @@ function coachBackup() {
 const PAX_TABS = [["suivi", "Suivi"], ["programme", "Programme"], ["historique", "Historique"], ["profil", "Profil"]];
 const paxTab = {};
 function corpsCharge(cle, c) { const s = scene("charge-" + cle, ANIMS.repos, { place: "corps", classe: "charge", label: "Muscles travaillés", bas: [h("div", { class: "outils-scene" }, [h("button", { class: "outil", text: "Tourner", onclick: () => { const v = scenes.corps.vue; v.regle({ dyaw: v.dyaw + 180 }); } })])] }); scenes.corps.vue.regle({ charge: echelleCharge(c), zoom: .84, dy: .1 }); return s; }
-function equilibre(c) {
-  const g = GROUPES.map(([l, ids]) => [l, ids.reduce((a, i) => a + (c[i] || 0), 0)]), max = Math.max(1, ...g.map(x => x[1])), push = g[0][1], pull = g[1][1], av = g[3][1], ar = g[4][1], mots = [];
+function equilibre(g) {
+  const max = Math.max(1, ...g), [push, pull, , av, ar] = g, mots = ["En séries. Une série compte une fois, pour son muscle principal."];
   if (push > pull * 1.35 && push > 5) mots.push("Il pousse nettement plus qu'il ne tire : ajoute un tirage pour ses épaules.");
   if (av > ar * 1.35 && av > 5) mots.push("L'avant des cuisses domine l'arrière : ajoute un pont, une charnière ou un curl ischios.");
   if (ar > av * 2.5 && ar > 5) mots.push("L'arrière des jambes travaille bien plus que l'avant : pense aux squats.");
   if (pull > push * 1.8 && pull > 5) mots.push("Beaucoup plus de tirage que de poussée.");
-  return h("div", null, [barres(g.map(([l, v]) => [l, v, max])), h("p", { class: "hint", text: mots.join(" ") || "Séries par groupe, équilibre correct entre pousser et tirer." })]);
+  return h("div", null, [barres(GROUPES.map(([l], i) => [l, g[i], max])), h("p", { class: "hint", text: mots.join(" ") })]);
 }
 VIEWS.coachPax = function (params) {
   const p = S.coach.pax.find(x => x.id === params.id);
@@ -230,7 +230,7 @@ function ongletSuivi(p, st, lib) {
       h("p", { text: st.done + " séance" + (st.done > 1 ? "s" : "") + " sur " + st.planned + ". " + (st.last ? "Dernière : séance " + st.last.num + " " + st.last.lieu + ", " + ilya(daysSince(st.last.date)) + (st.last.feeling !== null ? ", ressenti " + st.last.feeling + "/10" : "") + "." : "") }),
       f ? h("p", { class: "hint", text: "Forme avant sa dernière séance notée : nuit " + f.forme.sommeil + "/5, énergie " + f.forme.energie + "/5, courbatures " + f.forme.courbatures + "/5" + (f.allege ? ". Il a pris la version allégée." : ".") }) : null,
       h("p", { class: "hint", text: dep ? "Dans son app : programme du " + frDate(dep) + "." : p.programSentAt ? "Dernier programme envoyé le " + frDate(p.programSentAt) + "." : "" })]),
-    h("section", { class: "duo" }, [corpsCharge(p.id, c), h("div", null, [h("h2", { text: "Ce qui a travaillé, 28 jours" }), equilibre(c)])]),
+    h("section", { class: "duo" }, [corpsCharge(p.id, c), h("div", null, [h("h2", { text: "Ce qui a travaillé, 28 jours" }), equilibre(seriesParGroupe(itemsFaits(p.sessions, 28), lib, seriesFaites))])]),
     h("section", null, [h("h2", { text: "Exercice par exercice" }), h("p", { class: "hint", text: "Total par séance. Touche une ligne pour voir le geste." }), h("ul", { class: "lignes-prog" }, ser.slice(0, 24).map(e => h("li", null, h("button", { onclick: () => go("exercice", { id: e.id }) }, [h("span", { class: "lp-n", text: e.name }), courbe(e.tot, "Totaux : " + e.tot.join(", ")) || h("span", { class: "hint", text: "1 séance" }), h("span", { class: "lp-v" }, [h("b", { text: String(e.tot[e.tot.length - 1]) }), h("span", { text: e.tot.length > 1 ? (e.tot[e.tot.length - 1] - e.tot[0] >= 0 ? "+" : "") + (e.tot[e.tot.length - 1] - e.tot[0]) : "" })])]))))]),
     h("section", null, [h("h2", { text: "Calendrier" }), paxCalendar(p, st)]), scoreSection(p, st)];
 }
@@ -591,10 +591,9 @@ VIEWS.programEdit = function (params) {
     })),
     h("button", { class: "btn ghost", text: "Ajouter un exercice", onclick: () => go("pickExercise", { paxId: p.id, num: s.num, lieu: s.lieu }) })
   ]));
-  const ch = chargeMuscles(P.sessions.filter(s => s.lieu === (P.sessions.some(x => x.lieu === "salle") ? "salle" : "maison")), exs, () => 0);
-  P.sessions.filter(s => s.lieu === (P.sessions.some(x => x.lieu === "salle") ? "salle" : "maison")).forEach(s => { const c = chargeMuscles(s.items, exs, i => i.sets); Object.keys(c).forEach(k => { ch[k] = (ch[k] || 0) + c[k]; }); });
+  const salle = P.sessions.some(s => s.lieu === "salle"), tour = P.sessions.filter(s => s.lieu === (salle ? "salle" : "maison")), its = tour.flatMap(s => s.items), ch = chargeMuscles(its, exs, i => i.sets);
   return screen("Programme de " + p.name, "Touche un exercice pour voir le geste", [
-    h("section", { class: "duo" }, [corpsCharge("prog-" + p.id, ch), h("div", null, [h("h2", { text: "Ce que travaille une semaine" }), equilibre(ch)])]),
+    h("section", { class: "duo" }, [corpsCharge("prog-" + p.id, ch), h("div", null, [h("h2", { text: (tour.length > 1 ? "Ce que travaillent les " + tour.length + " séances " : "Ce que travaille la séance ") + (salle ? "en salle" : "à la maison") }), equilibre(seriesParGroupe(its, exs, i => i.sets))])]),
     dureeCycle(P, () => { dirty(); render(); }),
     field("Échauffement (une étape par ligne)", area(P.warmup.join("\n"), v => { P.warmup = v.split("\n").map(x => x.trim()).filter(Boolean).slice(0, 30); dirty(); }, 6))
   ].concat(groups).concat([

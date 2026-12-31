@@ -5,7 +5,7 @@ const ctx = vm.createContext({ console, Intl, Date, Math, JSON, crypto: globalTh
   MutationObserver: class { observe() {} }, document: { addEventListener() {}, body: {}, documentElement: { dataset: { page: "coach" } }, getElementById: () => null, querySelectorAll: () => [] }, navigator: {}, localStorage: { getItem: () => null, setItem() {} } });
 ctx.window = ctx; ctx.window.addEventListener = () => {}; ctx.window.matchMedia = () => ({ matches: false });
 const src = ["data", "smart", "variants", "codec", "figure", "poses", "anatomie", "noyau", "moteur", "pax"].map(f => fs.readFileSync(path.join(D, f + ".js"), "utf8").replace(/^"use strict";/, "")).join("\n;\n");
-vm.runInContext(src + "\n;globalThis.T = { paxStatus, relanceFor, remainingPlan, buildNextCycle, monCycle, isDeloadWeek, numero, numeroOk, numeroLisible, verifNombre, lireNombre, allSeedExercises, CODEC_IDS, LADDERS, VARIANTS, ANIMS, animDe, animEchauffement, SEED_WARMUP, TEST_BLOCKS, musclesDe, MUSCLES, Fig, packAny, unpackAny, computeProposals, newCoachPax, doutes, questionsOuvertes, buildNextCycle, diffProgrammes, evalItem, etalonDe, exMapAll, migrateCoachLibrary, cleanBoite, get S() { return S; }, set S(v) { S = v; } };", ctx);
+vm.runInContext(src + "\n;globalThis.T = { paxStatus, relanceFor, remainingPlan, buildNextCycle, monCycle, isDeloadWeek, numero, numeroOk, numeroLisible, verifNombre, lireNombre, allSeedExercises, CODEC_IDS, LADDERS, VARIANTS, ANIMS, animDe, animEchauffement, SEED_WARMUP, TEST_BLOCKS, musclesDe, seriesParGroupe, MUSCLES, Fig, packAny, unpackAny, computeProposals, newCoachPax, doutes, questionsOuvertes, buildNextCycle, diffProgrammes, evalItem, etalonDe, exMapAll, migrateCoachLibrary, cleanBoite, get S() { return S; }, set S(v) { S = v; } };", ctx);
 const T = ctx.T; let n = 0, ko = 0; const ok = (nom, c, info) => { n++; if (!c) { ko++; console.log("RATE " + nom + (info ? " : " + info : "")); } };
 const lib = T.allSeedExercises(), ids = lib.map(e => e.id);
 
@@ -19,6 +19,8 @@ T.SEED_WARMUP.forEach(w => ok("échauffement animé : " + w, !!T.animEchauffemen
 
 /* Squelette : personne ne traverse le sol, aucune valeur cassée */
 Object.values(T.ANIMS).forEach(a => a.seq.forEach(([p], i) => { const q = T.Fig.squelette(p); ["G", "D"].forEach(c => { q[c].O.forEach((o, b) => { ok("position valide " + a.id + " " + i, o.every(Number.isFinite)); if (a.id !== "saut-vertical") ok("au-dessus du sol " + a.id + " pose " + i + " os " + b, o[1] > -.02, o[1].toFixed(3)); }); }); }));
+// Équilibre : une série compte une fois, dans un seul groupe
+{ const its = [["bulgare", 4], ["hip-thrust-1j", 5], ["nordic", 4], ["tractions", 5], ["course-200", 6]].map(([exId, sets]) => ({ exId, sets })), g = T.seriesParGroupe(its, T.exMapAll(), i => i.sets); ok("séries par groupe", g.join() === "0,5,0,4,9", g.join()); }
 // Le geste reste celui d'un vrai corps : aucune articulation ne saute d'une image à l'autre, la main ne lâche jamais la barre
 Object.entries(T.ANIMS).forEach(([id, a]) => {
   const tour = a.seq.reduce((s, x) => s + x[1] + x[2], 0); let q1 = null, v1 = null, saut = 0, prise = 0;
