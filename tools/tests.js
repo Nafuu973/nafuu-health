@@ -5,7 +5,7 @@ const ctx = vm.createContext({ console, Intl, Date, Math, JSON, crypto: globalTh
   MutationObserver: class { observe() {} }, document: { addEventListener() {}, body: {}, documentElement: { dataset: { page: "coach" } }, getElementById: () => null, querySelectorAll: () => [] }, navigator: {}, localStorage: { getItem: () => null, setItem() {} } });
 ctx.window = ctx; ctx.window.addEventListener = () => {}; ctx.window.matchMedia = () => ({ matches: false });
 const src = ["data", "smart", "variants", "codec", "figure", "poses", "anatomie", "noyau", "moteur", "pax"].map(f => fs.readFileSync(path.join(D, f + ".js"), "utf8").replace(/^"use strict";/, "")).join("\n;\n");
-vm.runInContext(src + "\n;globalThis.T = { paxStatus, relanceFor, remainingPlan, buildNextCycle, monCycle, isDeloadWeek, numero, numeroOk, numeroLisible, verifNombre, lireNombre, allSeedExercises, CODEC_IDS, LADDERS, VARIANTS, ANIMS, animDe, animEchauffement, SEED_WARMUP, TEST_BLOCKS, musclesDe, seriesParGroupe, MUSCLES, Fig, packAny, unpackAny, computeProposals, newCoachPax, doutes, questionsOuvertes, buildNextCycle, diffProgrammes, evalItem, etalonDe, exMapAll, migrateCoachLibrary, cleanBoite, get S() { return S; }, set S(v) { S = v; } };", ctx);
+vm.runInContext(src + "\n;globalThis.T = { paxStatus, relanceFor, remainingPlan, buildNextCycle, phraseCycle, testAFaire, monCycle, isDeloadWeek, numero, numeroOk, numeroLisible, verifNombre, lireNombre, allSeedExercises, CODEC_IDS, LADDERS, VARIANTS, ANIMS, animDe, animEchauffement, SEED_WARMUP, TEST_BLOCKS, musclesDe, seriesParGroupe, MUSCLES, Fig, packAny, unpackAny, computeProposals, newCoachPax, doutes, questionsOuvertes, buildNextCycle, diffProgrammes, evalItem, etalonDe, exMapAll, migrateCoachLibrary, cleanBoite, get S() { return S; }, set S(v) { S = v; } };", ctx);
 const T = ctx.T; let n = 0, ko = 0; const ok = (nom, c, info) => { n++; if (!c) { ko++; console.log("RATE " + nom + (info ? " : " + info : "")); } };
 const lib = T.allSeedExercises(), ids = lib.map(e => e.id);
 
@@ -47,6 +47,26 @@ r = pax("dips-barres", 3, 8, [seance("a", 1, "dips-barres", 8, [serie(8, 5), ser
 r = pax("nordic", 3, 6, [seance("a", 1, "nordic", 6, [serie(6, 4), serie(6, 4), serie(6, 4)], { s: { comment: "Pour le nordic t'as une vidéo ? je suis pas sûr de bien le faire" } })]); ok("doute écrit : pas de progression", !r, JSON.stringify(r));
 r = pax("nordic", 3, 6, [seance("a", 1, "nordic", 6, [serie(6, 4), serie(6, 4), serie(6, 4)], { s: { comment: "Bonne séance" } })]); ok("sans doute : progression", !!r);
 r = pax("dips-barres", 3, 6, [seance("a", 1, "dips-barres", 6, [serie(6, 5), serie(6, 5), serie(14, 9)], { item: { etalon: true } })], { coachProfile: { goal: "masse" } }); ok("étalon : 14 à effort 9 donne environ 15, reprise à 60 %", r && r.to.target >= 9 && /étalon/.test(r.reason), JSON.stringify(r));
+
+/* Effort 5 ou moins : deux répétitions de plus. Total : jamais sous ce qu'il a déjà réussi. Course : 300 m après 7 × 200 m */
+r = pax("dips-barres", 3, 6, [seance("a", 1, "dips-barres", 6, [serie(6, 5), serie(6, 5), serie(6, 4)])], { coachProfile: { goal: "masse" } }); ok("effort 5 : deux de plus", r && r.to.target === 8 && r.to.sets === 3, JSON.stringify(r));
+const tract = [5, 5, 4, 3, 3].map((v, i) => serie(v, 5 + Math.min(2, i)));
+r = pax("tractions", 5, 3, [seance("a", 1, "tractions", 3, tract)]); ok("20 tractions faites : on en demande plus de 20", r && r.to.sets === 6 && r.to.target === 4, JSON.stringify(r));
+const m200 = Array.from({ length: 7 }, () => serie(200, 4)); r = pax("course-200", 7, 200, [seance("a", 1, "course-200", 200, m200)]); ok("7 × 200 m propres : 300 m, un peu plus au total", r && r.newExId === "course-300" && r.to.sets === 5 && r.to.target === 300, JSON.stringify(r));
+r = pax("course-200", 6, 200, [seance("a", 1, "course-200", 200, m200.slice(1))]); ok("6 × 200 m propres : 7 × 200 m", r && r.kind === "target" && r.to.sets === 7, JSON.stringify(r));
+const suivant = (exId, sets, target, s, plus, prog) => { const q = Object.assign(T.newCoachPax("Test", "s1"), { programSentAt: jour(25), cycleStartAt: jour(25), sessions: [seance("a", 1, exId, target, s)] }, plus); q.program = Object.assign({ cycleWeeks: 4, perWeek: 1, warmup: [], sessions: [{ num: 1, lieu: "salle", title: "", items: [{ exId, sets, target, note: "" }] }] }, prog); return T.buildNextCycle(q).program; };
+let y = suivant("dips-barres", 3, 5, [serie(5, 5), serie(5, 4), serie(5, 5)]); ok("cycle suivant, effort 5 : deux de plus", y.sessions[0].items[0].target === 7, JSON.stringify(y.sessions));
+y = suivant("dips-barres", 3, 5, [serie(5, 6), serie(5, 6), serie(5, 7)]); ok("cycle suivant, effort 7 : une de plus", y.sessions[0].items[0].target === 6);
+y = suivant("dips-barres", 3, 5, [serie(5, 8), serie(5, 9), serie(5, 9)]); ok("cycle suivant, effort 9 : on garde", y.sessions[0].items[0].target === 5 && y.sessions[0].items[0].sets === 3);
+y = suivant("tractions", 5, 3, tract); ok("cycle suivant : 6 × 4 tractions", y.sessions[0].items[0].sets === 6 && y.sessions[0].items[0].target === 4, JSON.stringify(y.sessions));
+/* Cycles de 3 semaines, fin allégée un cycle sur deux, réglages du coach gardés */
+const s8 = [serie(8, 6)];
+ok("cycle suivant : 3 semaines, fin allégée", (() => { const z = suivant("dips-barres", 3, 8, s8); return z.cycleWeeks === 3 && z.deload === true && /dernière semaine est allégée/.test(T.phraseCycle(z)); })());
+ok("celui d'après : pas allégé", (() => { const z = suivant("dips-barres", 3, 8, s8, null, { deload: true }); return z.deload === false && /un cycle sur deux/.test(T.phraseCycle(z)); })());
+ok("pas encore envoyé : le réglage reste", [true, false].every(d => suivant("dips-barres", 3, 8, s8, { newCycle: true }, { deload: d }).deload === d));
+ok("durée réglée à la main gardée", suivant("dips-barres", 3, 8, s8, null, { cycleWeeks: 5, dureeFixe: true }).cycleWeeks === 5);
+ok("en séances, 2 par semaine : 2 tours de 3", suivant("dips-barres", 3, 8, s8, null, { parSeances: true, perWeek: 2, sessions: [1, 2, 3].map(num => ({ num, lieu: "salle", title: "", items: [] })) }).cycleWeeks === 2);
+ok("test tous les 42 jours", [[10, false], [41, false], [43, true]].every(([j, v]) => T.testAFaire({ tests: [{ date: jour(j) }] }) === v) && T.testAFaire({ tests: [] }));
 
 /* Cycle compté en séances : fini au nombre, jamais en retard, dernier tour allégé */
 const cyc = (faites, plus) => { const q = Object.assign(T.newCoachPax("Test", "c1"), { programSentAt: jour(60), cycleStartAt: jour(60), sessions: Array.from({ length: faites }, (_, k) => seance("c" + k, 59 - k * 4, "dips-barres", 8, [serie(8, 6)])) }); q.program = Object.assign({ cycleWeeks: 4, perWeek: 2, parSeances: true, deload: true, warmup: [], sessions: [1, 2, 3].map(num => ({ num, lieu: "salle", title: "", items: [{ exId: "dips-barres", sets: 3, target: 8, note: "" }] })) }, plus); return q; };

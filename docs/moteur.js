@@ -207,7 +207,7 @@ function newCoachPax(name, id) {
     profile: null, consent: null, sessions: [], tests: [], measures: [], pains: [], notes: "", proposals: [], decided: [], lastReportAt: null, unseen: false };
 }
 function defaultProgram() {
-  return { cycleWeeks: 4, warmup: SEED_WARMUP.slice(), sessions: JSON.parse(JSON.stringify(SEED_SESSIONS)) };
+  return { cycleWeeks: SEMAINES, warmup: SEED_WARMUP.slice(), sessions: JSON.parse(JSON.stringify(SEED_SESSIONS)) };
 }
 
 /* ---------- Progression ---------- */
@@ -219,6 +219,16 @@ function etalonDe(it) {
   const n = it.sidesUsed ? 2 : 1, d = it.sets.slice(-n).filter(x => x.done && x.value > 0 && x.effort !== null && x.effort !== undefined);
   return d.length === n ? Math.min.apply(null, d.map(x => x.value + Math.max(0, 10 - x.effort))) : null;
 }
+/* Répétitions faites en tout, par côté. La série étalon a sa propre règle. */
+function totalFait(it) { return etalonDe(it) !== null ? 0 : it.sets.filter(x => x.done).reduce((a, x) => a + (x.value || 0), 0) / (it.sidesUsed ? 2 : 1); }
+/* Progresser, c'est faire plus que ce qu'il a déjà réussi : on vise sa moyenne, puis une série de plus au besoin (6 au plus). */
+function auMoinsLeFait(sets, target, fait, cap, doux) {
+  if (sets * target > fait) return { sets, target };
+  const t = Math.max(target, Math.min(cap, Math.floor(fait / sets)));
+  return { sets: sets * t > fait || sets >= 6 || doux ? sets : sets + 1, target: t };
+}
+/* Course : la distance s'allonge, le total monte un peu. */
+const plusLoin = (metres, distance) => Math.floor(metres / distance) + 1;
 function evalItem(it) {
   if (!it || !it.sets.length) return null;
   const sets = it.sets;
@@ -315,8 +325,8 @@ function computeProposals(p) {
           else p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.name + ", avec lest", to: { sets: 4, target: 8 }, reason: why + " Dernier niveau et 5 séries : on ajoute du lest (sac à dos chargé)." }));
         } else {
           const inc = r1.maxEff <= 5 && !prof.gentle ? 2 : 1;
-          const nt = Math.min(cap, got + inc);
-          if (nt > item.target) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: nt }, reason: why }));
+          const fait = POWER.has(item.exId) ? 0 : totalFait(done[0].it), to = auMoinsLeFait(item.sets, Math.max(item.target, Math.min(cap, got + inc)), fait, cap, prof.gentle);
+          if (to.target > item.target || to.sets > item.sets) p.proposals.push(Object.assign(base, { kind: "target", to, reason: why + (to.sets > item.sets ? " Il a déjà réussi " + fait + " répétitions au total : une série de plus pour avancer." : "") }));
         }
       } else if (ex.unit === "s") {
         const nt = Math.max(item.target, r1.minDone) + 5;
@@ -324,8 +334,9 @@ function computeProposals(p) {
         else if (ex.plafond && nt >= ex.plafond && ex.harder) p.proposals.push(Object.assign(base, { kind: "harder", newName: ex.harder, to: { sets: item.sets, target: Math.max(10, Math.round(item.target / 2)) }, reason: "Plafond presque atteint, effort " + r1.maxEff + "." }));
         else p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets, target: nt }, reason: "Positions tenues propres, effort " + r1.maxEff + "." }));
       } else if (ex.unit === "m") {
-        if (item.sets + 1 > 8 && harderEx) p.proposals.push(Object.assign(base, { kind: "harder", newExId: harderEx.id, newName: harderEx.name, to: { sets: 6, target: item.target + 100 }, reason: "8 répétitions propres, on allonge la distance." }));
-        else if (item.sets + 1 > 8) p.proposals.push(Object.assign(base, { kind: "target", to: { sets: 6, target: item.target + 100 }, reason: "8 répétitions propres, on allonge la distance." }));
+        const loin = { sets: plusLoin(item.sets * item.target, item.target + 100), target: item.target + 100 }, dit = item.sets + " répétitions propres, on allonge la distance.";
+        if (item.sets >= 7 && harderEx) p.proposals.push(Object.assign(base, { kind: "harder", newExId: harderEx.id, newName: harderEx.name, to: loin, reason: dit }));
+        else if (item.sets >= 7) p.proposals.push(Object.assign(base, { kind: "target", to: loin, reason: dit }));
         else p.proposals.push(Object.assign(base, { kind: "target", to: { sets: item.sets + 1, target: item.target }, reason: "Toutes les répétitions propres, effort " + r1.maxEff + "." }));
       }
     });

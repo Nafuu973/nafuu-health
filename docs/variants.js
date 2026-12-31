@@ -138,21 +138,29 @@ const PAIN_PATTERNS = {
 
 /* ---------- Cycle suivant : progression, variété, douleurs, semaine allégée ---------- */
 
+/* Cycle court par défaut. En séances : le nombre de tours qui y correspond. Une durée réglée à la main est gardée. */
+const SEMAINES = 3;
+const tourDe = P => Math.max(1, new Set(P.sessions.map(s => s.num)).size);
+const dureeAuto = P => (P.parSeances ? Math.max(1, Math.round((P.perWeek || tourDe(P)) * SEMAINES / tourDe(P))) : SEMAINES);
+function dureeDefaut(P) { if (!P.dureeFixe) P.cycleWeeks = dureeAuto(P); }
+/* Le test se refait toutes les 6 semaines, pas à chaque cycle. */
+function testAFaire(p) { const t = p.tests[p.tests.length - 1], j = t ? daysSince(t.date) : null; return j === null || j >= 42; }
+
 function itemHistory(p, s, exId) {
   return p.sessions.filter(d => d.num === s.num && d.lieu === s.lieu).sort((a, b) => (a.date < b.date ? -1 : 1))
     .map(d => d.items.find(i => i.exId === exId)).filter(Boolean).map(i => {
       const r = evalItem(i), done = i.sets.filter(x => x.done);
       // Fait : toutes les séries, ou une seule oubliée, au moins à l'objectif.
       return { avg: done.length ? done.reduce((a, x) => a + x.value, 0) / done.length : 0, maxEff: r.maxEff, clean: r.clean,
-        allDone: (r.allDone || r.enough) && r.minDone >= i.target, minDone: r.minDone };
+        allDone: (r.allDone || r.enough) && r.minDone >= i.target, minDone: r.minDone, total: totalFait(i), n: done.length };
     });
 }
 function startTarget(e, fallback) { return e.unit === "s" ? 20 : e.unit === "m" ? fallback + 100 : 6; }
 
 function phraseCycle(P) {
-  const n = Math.max(1, new Set(P.sessions.map(s => s.num)).size);
-  return P.parSeances ? "Nouveau cycle de " + n * P.cycleWeeks + " séances, sans date de fin." + (P.deload ? " Les " + n + " dernières sont allégées automatiquement : une série de moins par exercice." : "")
-    : "Nouveau cycle de " + P.cycleWeeks + " semaines." + (P.deload ? " La dernière semaine est allégée automatiquement : une série de moins par exercice." : "");
+  const n = tourDe(P), w = P.cycleWeeks;
+  return (P.parSeances ? "Nouveau cycle de " + n * w + " séance" + (n * w > 1 ? "s" : "") + ", sans date de fin. " : "Nouveau cycle de " + w + " semaine" + (w > 1 ? "s" : "") + ". ")
+    + (!P.deload ? "Pas de fin allégée : c'est un cycle sur deux." : (!P.parSeances ? "La dernière semaine est allégée" : n > 1 ? "Les " + n + " dernières sont allégées" : "La dernière est allégée") + " : une série de moins par exercice.");
 }
 function buildNextCycle(p) {
   const lib = exMapAll(), prog = JSON.parse(JSON.stringify(p.program)), st = paxStatus(p);
@@ -182,10 +190,15 @@ function buildNextCycle(p) {
       const hist = itemHistory(p, s, it.exId);
       if (!hist.length) return;
       const last = hist[hist.length - 1], prev = hist[hist.length - 2];
-      const strong = last.allDone && last.minDone >= it.target && last.clean && last.maxEff !== null && last.maxEff <= 7;
+      const juste = h => h.allDone && h.clean && h.maxEff !== null && h.maxEff <= 7, strong = juste(last) && last.minDone >= it.target;
       const got = Math.max(it.target, last.minDone);
       const tooHard = (last.maxEff !== null && last.maxEff >= 9) || !last.allDone;
       const plateau = hist.length >= 3 && last.avg <= hist[hist.length - 3].avg;
+      if (ex.unit === "m") {
+        const e = juste(last) && last.n >= 7 && !lowAdh ? ladderStep(it.exId, 1, s.lieu, lib) : null; if (!e || taken.has(e.id)) return;
+        const m = it.target + 100, sets = plusLoin(last.n * it.target, m); swap(it, e, m); it.sets = sets;
+        return push(last.n + " répétitions propres, effort " + last.maxEff + " : on allonge la distance.");
+      }
       if (strong && !lowAdh && (ex.unit === "reps" ? got >= repCap(prof, it.exId) - 2 : ex.unit === "s" && got >= 40)) {
         const e = ladderStep(it.exId, 1, s.lieu, lib);
         if (e && !taken.has(e.id)) { const was = it.target; swap(it, e, startTarget(e, it.target)); return push("Séries propres à " + got + (got > was ? " (prévu " + was + ")" : "") + ", effort " + last.maxEff + " : niveau suivant."); }
@@ -201,16 +214,18 @@ function buildNextCycle(p) {
           return push(plateau ? "Pas de progrès sur les 3 dernières séances : variante du même niveau pour relancer." : "Variété : variante du même niveau, l'exercice principal de la séance ne change pas.");
         }
       }
-      if (strong && !lowAdh && ex.unit === "reps") {
-        const cap = typeof POWER !== "undefined" && POWER.has(it.exId) ? 6 : repCap(prof, it.exId);
-        const was2 = it.target;
-        if (was2 < cap) { it.target = Math.min(cap, got + 1); return push(got > was2 ? "Il en a fait " + got + " au lieu de " + was2 + ", effort " + last.maxEff + " : on part du réel." : "Séries propres, effort " + last.maxEff + " : une répétition de plus."); }
-      }
+      if (lowAdh || ex.unit !== "reps") return;
+      const saut = POWER.has(it.exId), cap = saut ? 6 : repCap(prof, it.exId), was2 = it.target, sets2 = it.sets, inc = last.maxEff <= 5 && !prof.gentle ? 2 : 1;
+      if (strong && was2 < cap) it.target = Math.min(cap, got + inc);
+      const fait = saut ? 0 : Math.max(0, ...hist.slice(-3).filter(juste).map(h => h.total)), to = auMoinsLeFait(it.sets, it.target, fait, cap, prof.gentle); it.sets = to.sets; it.target = to.target;
+      if (it.target === was2 && it.sets === sets2) return;
+      push(it.sets > sets2 ? "Il a déjà réussi " + fait + " répétitions au total : une série de plus pour avancer." : got > was2 ? "Il en a fait " + got + " au lieu de " + was2 + ", effort " + last.maxEff + " : on part du réel."
+        : strong ? "Séries propres, effort " + last.maxEff + " : " + (it.target - was2 > 1 ? it.target - was2 + " répétitions" : "une répétition") + " de plus." : "Il a déjà réussi " + fait + " répétitions au total : on ne redescend pas.");
     });
   });
 
-  prog.deload = true;
-  prog.cycleWeeks = prog.cycleWeeks || 4;
+  if (p.programSentAt && !p.newCycle) prog.deload = !p.program.deload; // un cycle sur deux ; un cycle pas encore envoyé garde son réglage
+  dureeDefaut(prog);
   why.push(phraseCycle(prog));
   why.push("Les deux premiers exercices de chaque séance gardent leur variante tant qu'il progresse ; les suivants changent de variante pour la variété.");
   if (hurtZones.size) why.push("Gêne récente : " + Array.from(hurtZones).join(", ") + ". Les mouvements concernés sont adaptés. Parle-lui-en avant d'envoyer.");
@@ -218,8 +233,7 @@ function buildNextCycle(p) {
   const pushN = prog.sessions.reduce((a, s) => a + s.items.filter(i => { const L = ladderOf(i.exId); return L && ["poussee", "verticale", "dips"].includes(L.key); }).length, 0);
   const pullN = prog.sessions.reduce((a, s) => a + s.items.filter(i => { const L = ladderOf(i.exId); return L && ["traction", "tirage", "tirageMaison"].includes(L.key) || i.exId === "tractions-omo" || i.exId === "ytw"; }).length, 0);
   if (pullN < pushN) why.push("Équilibre : " + pushN + " exercices de poussée pour " + pullN + " de tirage. Pense à ajouter un tirage pour protéger ses épaules.");
-  const lastTest = p.tests.length ? p.tests[p.tests.length - 1].date : null;
-  if (!lastTest || ((p.cycleStartAt || p.programSentAt) && lastTest < (p.cycleStartAt || p.programSentAt))) why.push("Redemande-lui le test pendant ce cycle : ses résultats affineront le suivant.");
+  if (testAFaire(p)) why.push("Redemande-lui le test pendant ce cycle : ses résultats affineront le suivant.");
   if (changes.length) why.unshift(changes.length + " changement" + (changes.length > 1 ? "s" : "") + " d'après son historique (" + p.sessions.length + " séances).");
   if (flou.size) why.push("Pas de progression sur " + Array.from(flou).filter(Boolean).map(id => name(id).toLowerCase()).join(", ") + " : il a écrit qu'il n'est pas sûr du geste.");
   const keys = (p.proposals || []).filter(x => x.status === "pending").map(x => x.key);

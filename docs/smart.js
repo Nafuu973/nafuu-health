@@ -286,9 +286,10 @@ function buildProgramFromTest(test, paxName, p) {
   if (test.values.sante && (test.values.sante.douleur || test.values.sante.blessure)) {
     why.push("Attention : douleur ou blessure déclarée au test (" + [test.values.sante.douleur, test.values.sante.blessure].filter(Boolean).join(", ") + "). Vérifie les exercices concernés avant d'envoyer.");
   }
-  const program = { cycleWeeks: 4, warmup: SEED_WARMUP.slice(), sessions: sessions };
+  const program = { cycleWeeks: SEMAINES, warmup: SEED_WARMUP.slice(), sessions: sessions };
   adaptProgram(program, paxProfile(p || { tests: [test], pains: [], measures: [] }, test), why, true);
-  if (p && p.program && p.program.parSeances) { program.parSeances = true; program.cycleWeeks = p.program.cycleWeeks; why.push(phraseCycle(program)); }
+  if (p && p.program) { ["parSeances", "dureeFixe"].forEach(k => { if (p.program[k]) program[k] = true; }); if (p.program.dureeFixe) program.cycleWeeks = p.program.cycleWeeks; else dureeDefaut(program); }
+  why.push(phraseCycle(program));
   return { program: program, reasons: why, testId: test.id, createdAt: new Date().toISOString(), forName: paxName || "" };
 }
 function exMapAll() {
@@ -367,7 +368,7 @@ function nextAction(p, st) {
   if (p.draft) return p.draft.kind === "cycle" ? "Le cycle suivant est prêt : vérifie-le, valide-le puis envoie-le." : p.draft.kind === "suite" ? "Le programme suivant est prêt : vérifie-le, valide-le puis envoie-le." : "Un programme d'après son test est prêt : vérifie-le, valide-le puis envoie-le.";
   if (p.programDirty) return "Ton programme modifié n'est pas encore envoyé : envoie-le.";
   if (pend) return pend + " progression" + (pend > 1 ? "s" : "") + " à valider, puis renvoie le programme.";
-  if (st.cycleOver) return "Cycle terminé : appuie sur « Créer le cycle suivant » et envoie-lui le test de départ.";
+  if (st.cycleOver) return "Cycle terminé : appuie sur « Préparer le cycle suivant »" + (testAFaire(p) ? " et envoie-lui le test." : ".");
   if (st.late >= 1) return "Relance-le : " + st.late + " séance" + (st.late > 1 ? "s" : "") + " de retard sur le rythme prévu (" + st.done + " faite" + (st.done > 1 ? "s" : "") + " sur " + st.expectedNow + " attendue" + (st.expectedNow > 1 ? "s" : "") + " à ce jour).";
   if (st.daysSinceLast !== null && st.daysSinceLast > 5) return "Relance-le : " + st.daysSinceLast + " jours sans séance.";
   if (!st.last) return "Rien à envoyer : il a son programme, attends son premier rapport.";
@@ -413,7 +414,7 @@ function buildNextProgram(p) {
     if (avg >= 8) why.push("Ressenti moyen de " + avg + "/10 sur ses dernières séances : séances très dures, pas d'augmentation supplémentaire.");
     else if (avg <= 4) why.push("Ressenti moyen de " + avg + "/10 : il a de la marge, les progressions sont justifiées.");
   }
-  if (st.cycleOver) why.push("Son cycle de " + (st.parSeances ? st.planned + " séances" : st.weeks + " semaines") + " est terminé : pense aussi à lui envoyer le test de départ.");
+  if (st.cycleOver) why.push("Son cycle de " + (st.parSeances ? st.planned + " séances" : st.weeks + " semaines") + " est terminé" + (testAFaire(p) ? " : pense aussi à lui envoyer le test." : "."));
   if (!changes.length) return null;
   why.unshift(changes.length + " changement" + (changes.length > 1 ? "s" : "") + " d'après ses " + p.sessions.length + " séance" + (p.sessions.length > 1 ? "s" : "") + " reçue" + (p.sessions.length > 1 ? "s" : "") + ".");
   return { kind: "suite", program: prog, reasons: why, changes: changes, keys: keys, createdAt: new Date().toISOString(), forName: p.name };
@@ -633,8 +634,7 @@ function adaptProgram(prog, prof, why, fromTest) {
     prog.goal = prof.goal;
     why.unshift("Objectif : " + G.label.toLowerCase() + " (" + prof.goalFrom + "). Répétitions entre " + G.reps[0] + " et " + G.reps[1] + ", repos " + G.rest + (G.cardio !== 1 ? ", cardio " + (G.cardio > 1 ? "augmenté" : "réduit") : "") + ".");
     prog.perWeek = prof.sessions;
-    prog.cycleWeeks = prof.sessions <= 2 ? 6 : 4;
-    why.push(prof.sessions + " séances par semaine" + (prof.sessions <= 2 ? " : cycle de 6 semaines pour garder 12 séances" : "") + ".");
+    why.push(prof.sessions + " séance" + (prof.sessions > 1 ? "s" : "") + " par semaine.");
   }
   prof.cautions.forEach(c => why.push("Précaution : " + c + "."));
   return prog;
