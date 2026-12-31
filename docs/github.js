@@ -64,7 +64,7 @@ const GH = (() => {
         const d = await lire(COFFRE, FICHIER); let recu = false;
         if (d && d.sha !== conf().sha) {
           const dist = await ouvrir(d.json.c, cle, "coffre"), avant = empreinte(contenu());
-          S.coach = fusion(S.coach, dist, conf().ref || {}); recu = empreinte(contenu()) !== avant;
+          S.coach = fusion(S.coach, dist, conf().ref || {}); moteurAJour(); recu = empreinte(contenu()) !== avant;
         }
         const ref = conf().ref, pareil = d && ref && !force && JSON.stringify(empreintes(S.coach.pax)) === JSON.stringify(ref.pax) && JSON.stringify(empreintes(S.coach.exercises)) === JSON.stringify(ref.ex) && d.sha === conf().sha;
         if (pareil) { conf().le = new Date().toISOString(); ecrireLocal(); return recu; }

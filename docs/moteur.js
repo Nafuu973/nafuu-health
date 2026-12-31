@@ -188,7 +188,7 @@ function importBackup(o) {
     const gh = S.role === "coach" && S.coach ? S.coach.gh : null; delete data.envoi;
     if (data.role === "pax") { data.pax = Object.assign(newPax(), data.pax); data.pax.boite = cleanBoite(data.pax.boite); }
     else { data.coach = Object.assign({ name: "", phone: "" }, data.coach); data.coach.pax = data.coach.pax.filter(p => p && p.id).map(p => Object.assign(newCoachPax(p.name || "Pax", p.id), p)); if (gh) data.coach.gh = gh; else delete data.coach.gh; }
-    S = data; save(); toast(data.role === "pax" ? "Tes données sont là." : "Sauvegarde restaurée."); if (PAGE !== data.role) location.href = data.role === "coach" ? "coach.html" : "./"; else home();
+    S = data; if (typeof moteurAJour === "function") moteurAJour(); save(); toast(data.role === "pax" ? "Tes données sont là." : "Sauvegarde restaurée."); if (PAGE !== data.role) location.href = data.role === "coach" ? "coach.html" : "./"; else home();
   };
   const D = data.role === "coach" ? data.coach.pax.length + " pax, " + data.coach.pax.reduce((a, p) => a + (p.sessions || []).length, 0) + " séances" : data.pax.sessions.length + " séance" + (data.pax.sessions.length > 1 ? "s" : "") + " de " + (str(data.pax.profile.firstName, 40) || "pax");
   const ici = S.role === "coach" && S.coach && S.coach.pax.length ? "ton espace coach avec " + S.coach.pax.length + " pax" : S.role === "pax" && S.pax && (S.pax.sessions.length || S.pax.program) ? "les " + S.pax.sessions.length + " séances de cette app" : "";
