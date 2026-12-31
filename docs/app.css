@@ -141,6 +141,7 @@ details[open] summary::after { transform: rotate(-135deg); }
 .kv dt { color: var(--gris); font-size: .9rem; }
 .kv .bad { color: var(--muscle); font-weight: 700; }
 .barres { list-style: none; display: grid; gap: .6rem; }
+.barres + .hint { margin-top: .7rem; }
 .barres li { display: grid; grid-template-columns: 1fr auto; gap: .15rem .8rem; font-size: .92rem; }
 .rail { grid-column: 1 / -1; height: 9px; background: var(--trait); display: block; }
 .rail i { display: block; height: 100%; background: var(--muscle); }
@@ -226,7 +227,9 @@ input[type="text"].val { width: 100%; min-width: 0; min-height: 0; padding: 0; b
 input[type="text"], input[type="tel"], input[type="date"], input[type="search"], input[type="password"], select, textarea { width: 100%; min-height: 50px; padding: .6rem .75rem; border-radius: 5px; border: 2px solid var(--trait); background: var(--plan); font-size: 1rem; }
 textarea { resize: vertical; }
 .check { display: flex; gap: .7rem; align-items: flex-start; padding: .55rem 0; cursor: pointer; }
-.check input { flex: none; width: 26px; height: 26px; margin: 0; accent-color: var(--muscle); }
+.check input { flex: none; width: 26px; height: 26px; margin: 0; appearance: none; -webkit-appearance: none; display: grid; place-content: center; border: 2px solid var(--gris); border-radius: 4px; background: var(--plan); }
+.check input:checked { background: var(--muscle); border-color: var(--muscle); }
+.check input:checked::before { content: ""; width: 16px; height: 16px; background: var(--sur-muscle); clip-path: polygon(14% 46%, 0 62%, 40% 98%, 100% 20%, 84% 6%, 38% 66%); }
 .check.propre { border-block: 1px solid var(--trait); }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
 .chips[role="radiogroup"] { display: grid; grid-template-columns: repeat(6, 1fr); }

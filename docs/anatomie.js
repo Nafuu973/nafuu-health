@@ -46,8 +46,13 @@ function chargeMuscles(items, lib, series) {
   items.forEach(i => { const ex = lib[i.exId]; if (!ex || ex.unit === "m") return; const n = series(i); musclesDe(ex).forEach(([m, x]) => { if (x >= .5) c[m] = (c[m] || 0) + n * x; }); });
   return c;
 }
-function chargeSeances(sessions, lib, jours) {
-  const its = []; sessions.filter(s => jours === undefined || (daysSince(s.date) !== null && daysSince(s.date) <= jours)).forEach(s => s.items.forEach(i => its.push(i)));
-  return chargeMuscles(its, lib, i => i.sets.filter(x => x.done && x.value > 0).length / (i.sidesUsed ? 2 : 1));
+const itemsFaits = (sessions, jours) => sessions.filter(s => jours === undefined || (daysSince(s.date) !== null && daysSince(s.date) <= jours)).flatMap(s => s.items);
+const seriesFaites = i => i.sets.filter(x => x.done && x.value > 0).length / (i.sidesUsed ? 2 : 1);
+function chargeSeances(sessions, lib, jours) { return chargeMuscles(itemsFaits(sessions, jours), lib, seriesFaites); }
+/* Séries par groupe : une série compte une seule fois, pour son muscle principal. Sinon un pont fessier pèserait double face à un squat. */
+function seriesParGroupe(items, lib, series) {
+  const g = GROUPES.map(() => 0);
+  items.forEach(i => { const ex = lib[i.exId]; if (!ex || ex.unit === "m") return; const k = musclesDe(ex).map(([m]) => GROUPES.findIndex(x => x[1].includes(m))).find(x => x >= 0); if (k !== undefined) g[k] += series(i); });
+  return g;
 }
 function echelleCharge(c) { const max = Math.max(1, ...Object.values(c)), o = {}; Object.keys(c).forEach(k => { o[k] = c[k] > 0 ? .22 + .78 * c[k] / max : 0; }); return o; }
