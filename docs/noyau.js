@@ -71,7 +71,7 @@ function save() {
 function reunir(texte) {
   let A; try { A = JSON.parse(texte); } catch (e) { return; }
   if (!A || A.role !== S.role) return;
-  if (S.role === "coach" && typeof GH !== "undefined" && A.coach) { S.coach = GH._fusion(S.coach, A.coach, {}); return; }
+  if (S.role === "coach" && typeof GH !== "undefined" && A.coach) { S.coach = GH._fusion(S.coach, A.coach, {}); moteurAJour(); return; }
   if (S.role !== "pax" || !A.pax || !S.pax) return;
   ["sessions", "tests", "measures", "pains", "reponses"].forEach(k => { const vus = new Set((S.pax[k] || []).map(x => x.id)); S.pax[k] = (S.pax[k] || []).concat((A.pax[k] || []).filter(x => !vus.has(x.id))).sort((a, b) => (a.date < b.date ? -1 : 1)); });
   const p = A.pax.program; if (p && (!S.pax.program || p.issuedAt > S.pax.program.issuedAt)) { S.pax.program = p; S.pax.nouveau = A.pax.nouveau; }
@@ -82,7 +82,7 @@ function relire() {
   let t; try { t = localStorage.getItem(KEY); } catch (e) { return; }
   if (t === ecrit || !stack.length) return;
   document.querySelectorAll(".sheet-wrap, .compteur").forEach(x => x.remove());
-  const role = S.role; S = load(); if (S.role !== role) home(); else render();
+  const role = S.role; S = load(); if (typeof moteurAJour === "function" && moteurAJour()) save(); if (S.role !== role) home(); else render();
 }
 window.addEventListener("storage", e => { if (e.key === KEY || e.key === null) relire(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") relire(); });

@@ -317,22 +317,25 @@ VIEWS.coachSettings = function () {
 /* ---------- Mise en route ---------- */
 
 const MOTEUR = 5;
+/* Nouvelles règles : on relit une fois les séances déjà reçues, et on refait les propositions en attente.
+   Une vieille fenêtre ou un autre appareil pas à jour peut ramener une ancienne proposition : on revérifie à chaque reprise de données. */
+function moteurAJour() {
+  const C = S.role === "coach" && S.coach; if (!C || C.engine >= MOTEUR) return false;
+  C.pax.forEach(p => { try {
+    // Avant la version 5, chaque cycle faisait 4 ou 6 semaines avec une fin allégée. Ce qui n'est pas encore parti passe aux nouvelles règles.
+    if (!(C.engine >= 5) && (p.newCycle || !p.programSentAt)) { p.program.deload = false; if (!p.programSentAt && [4, 6].includes(p.program.cycleWeeks) && !p.program.parSeances) dureeDefaut(p.program); }
+    computeProposals(p); if (!p.draft) return;
+    const lt = p.tests.find(t => t.id === p.draft.testId);
+    p.draft = p.draft.kind ? (paxStatus(p).cycleOver || p.draft.kind === "cycle" ? buildNextCycle(p) : buildNextProgram(p)) : lt ? buildProgramFromTest(lt, p.name, p) : p.draft;
+  } catch (e) { /* pax ignoré */ } });
+  C.engine = MOTEUR; return true;
+}
 function preparerCoach() {
   apresSauvegarde = () => GH.planifier();
   document.addEventListener("visibilitychange", () => { if (GH.pret()) GH.synchroniser().catch(() => {}); });
   if (S.role !== "coach" || !S.coach) return;
   const mig = migrateCoachLibrary();
-  // Nouvelle règle : on relit une fois les séances déjà reçues, et on refait les propositions en attente.
-  if (S.coach.engine !== MOTEUR) {
-    S.coach.pax.forEach(p => { try {
-      // Avant la version 5, chaque cycle faisait 4 ou 6 semaines avec une fin allégée. Ce qui n'est pas encore parti passe aux nouvelles règles.
-      if (!(S.coach.engine >= 5) && (p.newCycle || !p.programSentAt)) { p.program.deload = false; if (!p.programSentAt && [4, 6].includes(p.program.cycleWeeks) && !p.program.parSeances) dureeDefaut(p.program); }
-      computeProposals(p); if (!p.draft) return;
-      const lt = p.tests.find(t => t.id === p.draft.testId);
-      p.draft = p.draft.kind ? (paxStatus(p).cycleOver || p.draft.kind === "cycle" ? buildNextCycle(p) : buildNextProgram(p)) : lt ? buildProgramFromTest(lt, p.name, p) : p.draft;
-    } catch (e) { /* pax ignoré */ } });
-    S.coach.engine = MOTEUR; save();
-  } else if (mig) save();
+  if (moteurAJour() || mig) save();
   GH.reprendre().then(ok => { if (ok) GH.synchroniser().catch(() => {}); render(); });
 }
 
