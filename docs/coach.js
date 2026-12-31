@@ -316,18 +316,20 @@ VIEWS.coachSettings = function () {
 
 /* ---------- Mise en route ---------- */
 
-const MOTEUR = 5;
+const MOTEUR = 6;
 /* Nouvelles règles : on relit une fois les séances déjà reçues, et on refait les propositions en attente.
    Une vieille fenêtre ou un autre appareil pas à jour peut ramener une ancienne proposition : on revérifie à chaque reprise de données. */
 function moteurAJour() {
   const C = S.role === "coach" && S.coach; if (!C || C.engine >= MOTEUR) return false;
   C.pax.forEach(p => { try {
+    // De 5 à 6 : une mise à jour reçue à moitié a pu laisser une proposition faite avec les anciennes règles. On ne refait que celles-là.
+    if (C.engine === 5 && !(p.draft && p.draft.reasons.some(r => /allégée automatiquement|pour garder 12 séances/.test(r)))) return;
     // Avant la version 5, chaque cycle faisait 4 ou 6 semaines avec une fin allégée. Ce qui n'est pas encore parti passe aux nouvelles règles.
     if (!(C.engine >= 5) && (p.newCycle || !p.programSentAt)) { p.program.deload = false; if (!p.programSentAt && [4, 6].includes(p.program.cycleWeeks) && !p.program.parSeances) dureeDefaut(p.program); }
     computeProposals(p); if (!p.draft) return;
     const lt = p.tests.find(t => t.id === p.draft.testId);
     p.draft = p.draft.kind ? (paxStatus(p).cycleOver || p.draft.kind === "cycle" ? buildNextCycle(p) : buildNextProgram(p)) : lt ? buildProgramFromTest(lt, p.name, p) : p.draft;
-  } catch (e) { /* pax ignoré */ } });
+  } catch (e) { if (p.draft && p.draft.kind) p.draft = null; } }); // une proposition périmée ne reste pas : le coach la relance
   C.engine = MOTEUR; return true;
 }
 function preparerCoach() {

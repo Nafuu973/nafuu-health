@@ -9,7 +9,10 @@
 
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "127.0.0.1" || location.hostname === "localhost")) {
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
-      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
+      const verifier = () => reg.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") verifier(); });
+      // Mise à jour reçue à moitié : on réessaie dans trois minutes.
+      reg.addEventListener("updatefound", () => { const w = reg.installing; if (w) w.addEventListener("statechange", () => { if (w.state === "redundant") setTimeout(verifier, 180000); }); });
     }).catch(() => {});
     // Nouvelle version installée : on recharge tout de suite, sauf pendant une séance ou un test.
     let hadController = !!navigator.serviceWorker.controller, reloading = false;

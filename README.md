@@ -31,7 +31,10 @@ python3 -I tools/check.py
 
 GitHub Actions l'exécute à chaque modification et **bloque la publication** s'il échoue. Il vérifie la sécurité des pages (CSP, appels réseau et adresses limités fichier par fichier, pas d'injection HTML), la liste hors connexion, l'absence de secret versionné, les workflows, et lance `tools/tests.js` : progression, liens, une animation correcte pour chaque exercice.
 
-Après chaque modification de `docs/`, augmenter `VERSION` dans `docs/sw.js`, sinon les téléphones gardent l'ancienne version.
+Après chaque modification de `docs/` :
+
+1. Augmenter `VERSION` dans `docs/sw.js`, sinon les téléphones gardent l'ancienne version.
+2. Lancer `python3 -I tools/check.py --empreintes`. Chaque téléphone vérifie ces empreintes et n'installe jamais une mise à jour à moitié.
 
 ## Ce que l'app ne laisse pas arriver
 

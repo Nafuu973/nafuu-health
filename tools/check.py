@@ -1,17 +1,19 @@
 """Contrôle du dépôt avant publication (bibliothèque standard uniquement).
 
-Usage : python3 -I tools/check.py
+Usage : python3 -I tools/check.py [--empreintes]
+  --empreintes : réécrit d'abord dans docs/sw.js l'empreinte de chaque fichier (à faire après chaque modification de docs/).
 Code de sortie 0 si tout est conforme, 1 sinon. Exécuté automatiquement par GitHub Actions.
 
 Vérifie :
 - docs/ : CSP stricte (rien d'inline, aucun hôte externe), références locales valides, aucune ressource externe,
-  aucun fichier sensible ou trop lourd, liste hors connexion du service worker complète ;
+  aucun fichier sensible ou trop lourd, liste hors connexion du service worker complète et empreintes exactes ;
 - code JavaScript : pas d'injection HTML (innerHTML, eval...), appels réseau et adresses externes limités à une liste par fichier ;
 - règles de l'app (tools/tests.js) : progression, codage des liens, une animation correcte pour chaque exercice ;
 - dépôt : aucune clé de signature, mot de passe, APK ou fichier de pax versionné ;
 - .github/workflows/ : actions épinglées par SHA, permissions déclarées, pas de pull_request_target,
   pas d'injection via le contexte github.event, identifiants de checkout non conservés.
 """
+import hashlib
 import json
 import re
 import subprocess
@@ -128,15 +130,24 @@ for js in sorted(DOCS.rglob("*.js")):
             err(f"{nom}: appel réseau non prévu : {t[m.start():m.start() + 60]!r}")
 
 # --- service worker : liste hors connexion complète ----------------------------------------
+def empreinte(f):
+    return hashlib.sha256(f.read_bytes()).hexdigest()[:16] if f.is_file() else ""
+
+
 sw = lire(DOCS / "sw.js")
-liste = re.search(r"const SHELL = \[(.*?)\];", sw, re.S)
+if "--empreintes" in sys.argv:
+    sw = re.sub(r'^(  "\./([^"]+)": )"[^"]*"', lambda m: f'{m.group(1)}"{empreinte(DOCS / m.group(2))}"', sw, flags=re.M)
+    (DOCS / "sw.js").write_text(sw, encoding="utf-8")
+liste = re.search(r"const SHELL = \{(.*?)\};", sw, re.S)
 if not liste:
     err("sw.js: liste SHELL introuvable")
 else:
-    declares = {x.strip().strip('"') for x in liste.group(1).split(",") if x.strip()}
-    for d in declares:
-        if d != "./" and not (DOCS / d[2:]).is_file():
+    declares = dict(re.findall(r'"([^"]+)": "([^"]*)"', liste.group(1)))
+    for d, e in declares.items():
+        if not (DOCS / d[2:]).is_file():
             err(f"sw.js: fichier hors connexion absent : {d}")
+        elif e != empreinte(DOCS / d[2:]):
+            err(f"sw.js: empreinte périmée pour {d} : lance python3 -I tools/check.py --empreintes")
     for f in DOCS.rglob("*"):
         rel = "./" + f.relative_to(DOCS).as_posix()
         if f.is_file() and f.suffix in (".html", ".css", ".js", ".woff2", ".png", ".bin", ".webmanifest") and f.name != "sw.js" and rel not in declares:
